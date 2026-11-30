@@ -44,6 +44,11 @@ https://bruveping.github.io/pruebas_pagina_web_2026/Circulo_de_Quintas/
 Calculadora_de_Prestamo_Modal [Calculadora_de_Prestamo_Modal](https://bruveping.github.io/pruebas_pagina_web_2026/Calculadora_de_Prestamo_Modal/) <br>
 https://bruveping.github.io/pruebas_pagina_web_2026/Calculadora_de_Prestamo_Modal/ 
 
+## P5_a_hydtra_transpiler
+P5_a_hydtra_transpiler [P5_a_hydtra_transpiler](https://bruveping.github.io/pruebas_pagina_web_2026/P5_a_hydtra_transpiler/) <br>
+https://bruveping.github.io/pruebas_pagina_web_2026/P5_a_hydtra_transpiler/ 
+
+
 
 
 
