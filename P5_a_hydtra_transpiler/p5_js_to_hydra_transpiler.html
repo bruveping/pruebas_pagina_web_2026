@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>p5.js → Hydra Live-Coding Converter</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fira+Code:wght@400;500&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                        mono: ['Fira Code', 'monospace'],
+                    },
+                    colors: {
+                        hydra: {
+                            bg: '#0d0d12',
+                            panel: '#16161e',
+                            border: '#2a2a37',
+                            accent: '#ff007f',
+                            accentHover: '#e60073',
+                            cyan: '#00f0ff'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom Scrollbar for Code Editors */
+        textarea::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        textarea::-webkit-scrollbar-track {
+            background: #16161e;
+            border-radius: 4px;
+        }
+        textarea::-webkit-scrollbar-thumb {
+            background: #2a2a37;
+            border-radius: 4px;
+        }
+        textarea::-webkit-scrollbar-thumb:hover {
+            background: #3f3f52;
+        }
+        .drag-active {
+            border-color: #00f0ff !important;
+            background-color: rgba(0, 240, 255, 0.05) !important;
+        }
+    </style>
+</head>
+<body class="bg-hydra-bg text-gray-200 min-h-screen flex flex-col font-sans selection:bg-hydra-accent selection:text-white">
+
+    <!-- Header -->
+    <header class="border-b border-hydra-border bg-hydra-panel/80 backdrop-blur-md sticky top-0 z-20">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-hydra-accent to-purple-600 flex items-center justify-center shadow-lg shadow-hydra-accent/20">
+                    <span class="font-mono font-bold text-white text-lg">p5→H</span>
+                </div>
+                <div>
+                    <h1 class="text-xl font-bold tracking-tight text-white flex items-center gap-2">
+                        p5.js to Hydra <span class="text-xs font-mono px-2 py-0.5 rounded-full bg-hydra-cyan/10 text-hydra-cyan border border-hydra-cyan/30">Instance Mode</span>
+                    </h1>
+                    <p class="text-xs text-gray-400">Convierte sketches estándar de p5.js en fuentes listas para <a href="https://hydra.ojack.xyz/" target="_blank" class="text-hydra-cyan hover:underline">hydra.ojack.xyz</a></p>
+                </div>
+            </div>
+
+            <!-- Configuration Controls -->
+            <div class="flex flex-wrap items-center gap-3 bg-hydra-bg p-2 rounded-xl border border-hydra-border text-xs">
+                <div class="flex items-center gap-1.5">
+                    <label for="varName" class="text-gray-400 font-medium">Instancia:</label>
+                    <input type="text" id="varName" value="p5" class="w-14 bg-hydra-panel border border-hydra-border rounded-lg px-2 py-1 font-mono text-hydra-cyan focus:outline-none focus:border-hydra-cyan">
+                </div>
+                <div class="h-4 w-[1px] bg-hydra-border"></div>
+                <div class="flex items-center gap-1.5">
+                    <label for="sourceSlot" class="text-gray-400 font-medium">Source:</label>
+                    <select id="sourceSlot" class="bg-hydra-panel border border-hydra-border rounded-lg px-2 py-1 font-mono text-white focus:outline-none focus:border-hydra-cyan">
+                        <option value="s0">s0</option>
+                        <option value="s1">s1</option>
+                        <option value="s2">s2</option>
+                        <option value="s3">s3</option>
+                    </select>
+                </div>
+                <div class="h-4 w-[1px] bg-hydra-border"></div>
+                <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                    <input type="checkbox" id="includeInit" checked class="rounded border-hydra-border text-hydra-accent focus:ring-0 bg-hydra-panel">
+                    <span class="text-gray-300">Incluir <code class="text-hydra-accent">new P5()</code></span>
+                </label>
+                <label class="flex items-center gap-1.5 cursor-pointer select-none">
+                    <input type="checkbox" id="includeOut" checked class="rounded border-hydra-border text-hydra-accent focus:ring-0 bg-hydra-panel">
+                    <span class="text-gray-300">Incluir <code class="text-hydra-cyan">.out()</code></span>
+                </label>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 flex flex-col gap-6">
+        
+        <!-- Notification Banner -->
+        <div id="toast" class="hidden fixed bottom-5 right-5 z-50 bg-hydra-panel border border-hydra-cyan text-white px-4 py-3 rounded-xl shadow-2xl flex items-center gap-3 transition-all duration-300 transform translate-y-2 opacity-0">
+            <span class="w-2.5 h-2.5 rounded-full bg-hydra-cyan animate-pulse"></span>
+            <span id="toastMsg" class="text-sm font-medium">Código copiado al portapapeles</span>
+        </div>
+
+        <!-- Dropzone & Quick Actions -->
+        <div id="dropZone" class="border-2 border-dashed border-hydra-border hover:border-gray-500 rounded-2xl p-4 bg-hydra-panel/40 transition-all flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div class="flex items-center gap-3 text-center sm:text-left">
+                <div class="p-2.5 rounded-xl bg-hydra-border/50 text-gray-300">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path></svg>
+                </div>
+                <div>
+                    <p class="text-sm font-medium text-gray-200">Arrastra y suelta tu archivo <code class="text-hydra-cyan">.js</code>, <code class="text-hydra-cyan">.md</code> o <code class="text-hydra-cyan">.txt</code> aquí</p>
+                    <p class="text-xs text-gray-400">También puedes pegar directamente en el editor izquierdo o cargar un ejemplo.</p>
+                </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <input type="file" id="fileInput" accept=".js,.txt,.md,.pde" class="hidden">
+                <button onclick="document.getElementById('fileInput').click()" class="px-3.5 py-2 rounded-xl bg-hydra-border hover:bg-gray-700 text-xs font-medium text-white transition-colors cursor-pointer">
+                    Subir Archivo
+                </button>
+                <button onclick="loadExample()" class="px-3.5 py-2 rounded-xl bg-hydra-panel border border-hydra-border hover:border-gray-500 text-xs font-medium text-gray-300 transition-colors cursor-pointer">
+                    Cargar Ejemplo
+                </button>
+                <button onclick="clearAll()" class="px-3.5 py-2 rounded-xl bg-hydra-panel border border-hydra-border hover:border-red-500/50 hover:text-red-400 text-xs font-medium text-gray-400 transition-colors cursor-pointer">
+                    Limpiar
+                </button>
+            </div>
+        </div>
+
+        <!-- Dual Editor Grid -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 flex-1 min-h-[500px]">
+            
+            <!-- Left Column: Input p5.js -->
+            <div class="flex flex-col bg-hydra-panel rounded-2xl border border-hydra-border overflow-hidden shadow-xl">
+                <div class="px-4 py-3 border-b border-hydra-border flex items-center justify-between bg-hydra-bg/50">
+                    <div class="flex items-center gap-2">
+                        <span class="w-3 h-3 rounded-full bg-amber-500/80"></span>
+                        <span class="text-xs font-semibold uppercase tracking-wider text-gray-300">Entrada: Sketch p5.js (Global Mode)</span>
+                    </div>
+                    <button onclick="pasteFromClipboard()" class="text-xs flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-hydra-border/60 hover:bg-hydra-border text-gray-200 transition-colors">
+                        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"></path></svg>
+                        Pegar
+                    </button>
+                </div>
+                <textarea id="inputCode" spellcheck="false" placeholder="// Pega aquí tu código p5.js (ej. function setup() { ... } function draw() { ... })" class="flex-1 w-full bg-transparent p-4 font-mono text-sm text-gray-200 focus:outline-none resize-none leading-relaxed"></textarea>
+            </div>
+
+            <!-- Right Column: Output Hydra -->
+            <div class="flex flex-col bg-hydra-panel rounded-2xl border border-hydra-border overflow-hidden shadow-xl">
+                <div class="px-4 py-3 border-b border-hydra-border flex items-center justify-between bg-hydra-bg/50">
+                    <div class="flex items-center gap-2">
+                        <span class="w-3 h-3 rounded-full bg-hydra-cyan"></span>
+                        <span class="text-xs font-semibold uppercase tracking-wider text-hydra-cyan">Salida: Listo para Hydra</span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button onclick="downloadHydraFile()" class="text-xs flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-hydra-border/60 hover:bg-hydra-border text-gray-200 transition-colors" title="Descargar .js">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg>
+                            .js
+                        </button>
+                        <button onclick="copyOutput()" class="text-xs flex items-center gap-1.5 px-3 py-1 rounded-lg bg-hydra-accent hover:bg-hydra-accentHover text-white font-medium shadow-md shadow-hydra-accent/20 transition-colors">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"></path></svg>
+                            Copiar para Hydra
+                        </button>
+                    </div>
+                </div>
+                <textarea id="outputCode" readonly spellcheck="false" placeholder="// El código convertido aparecerá aquí automáticamente..." class="flex-1 w-full bg-[#111118] p-4 font-mono text-sm text-emerald-300 focus:outline-none resize-none leading-relaxed"></textarea>
+            </div>
+
+        </div>
+
+        <!-- Info / Parser Notes -->
+        <div class="bg-hydra-panel/60 border border-hydra-border rounded-2xl p-4 text-xs text-gray-400 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+            <div>
+                <strong class="text-gray-200">¿Qué hace el parser automáticamente?</strong>
+                <ul class="list-disc list-inside mt-1 space-y-0.5 text-gray-400">
+                    <li>Extrae bloques de código si subes un archivo <code class="text-gray-300">.md</code>.</li>
+                    <li>Desenvuelve <code class="text-gray-300">setup()</code> para ejecución inmediata en live-coding y elimina <code class="text-gray-300">createCanvas()</code> / <code class="text-gray-300">describe()</code> (ya que Hydra gestiona el canvas).</li>
+                    <li>Convierte <code class="text-gray-300">function draw()</code> en <code class="text-hydra-cyan">p5.draw = () => { ... }</code> y antepone el prefijo de instancia a todas las funciones y variables nativas de p5.js (<code class="text-gray-300">rect</code>, <code class="text-gray-300">fill</code>, <code class="text-gray-300">width</code>, <code class="text-gray-300">mouseX</code>, <code class="text-gray-300">sin</code>, <code class="text-gray-300">PI</code>, etc.).</li>
+                </ul>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        // Comprehensive dictionary of p5.js global functions, variables, and constants
+        const P5_IDENTIFIERS = new Set([
+            // Environment & Canvas
+            'print', 'frameCount', 'deltaTime', 'focused', 'cursor', 'frameRate', 'noCursor',
+            'displayWidth', 'displayHeight', 'windowWidth', 'windowHeight', 'width', 'height',
+            'fullscreen', 'pixelDensity', 'displayDensity', 'getURL', 'getURLPath', 'getURLParams',
+            // Color
+            'alpha', 'blue', 'brightness', 'color', 'green', 'hue', 'lerpColor', 'lightness',
+            'red', 'saturation', 'background', 'clear', 'colorMode', 'fill', 'noFill', 'noStroke',
+            'stroke', 'erase', 'noErase',
+            // 2D & 3D Primitives
+            'arc', 'ellipse', 'circle', 'line', 'point', 'quad', 'rect', 'square', 'triangle',
+            'plane', 'box', 'sphere', 'cylinder', 'cone', 'ellipsoid', 'torus',
+            // Attributes & Curves
+            'ellipseMode', 'noSmooth', 'rectMode', 'smooth', 'strokeCap', 'strokeJoin', 'strokeWeight',
+            'bezier', 'bezierDetail', 'bezierPoint', 'bezierTangent', 'curve', 'curveDetail',
+            'curveTightness', 'curvePoint', 'curveTangent',
+            // Vertex
+            'beginContour', 'beginShape', 'bezierVertex', 'curveVertex', 'endContour', 'endShape',
+            'quadraticVertex', 'vertex',
+            // Structure & Loop
+            'noLoop', 'loop', 'isLooping', 'push', 'pop', 'redraw',
+            // Transform
+            'applyMatrix', 'resetMatrix', 'rotate', 'rotateX', 'rotateY', 'rotateZ', 'scale',
+            'shearX', 'shearY', 'translate',
+            // Events & Input (Mouse, Keyboard, Touch, Acceleration)
+            'deviceOrientation', 'accelerationX', 'accelerationY', 'accelerationZ',
+            'pAccelerationX', 'pAccelerationY', 'pAccelerationZ', 'rotationX', 'rotationY', 'rotationZ',
+            'pRotationX', 'pRotationY', 'pRotationZ', 'turnAxis', 'setMoveThreshold', 'setShakeThreshold',
+            'keyIsPressed', 'key', 'keyCode', 'keyIsDown',
+            'movedX', 'movedY', 'mouseX', 'mouseY', 'pmouseX', 'pmouseY', 'winMouseX', 'winMouseY',
+            'pwinMouseX', 'pwinMouseY', 'mouseButton', 'mouseIsPressed', 'requestPointerLock', 'exitPointerLock',
+            'touches',
+            // Typography
+            'textAlign', 'textLeading', 'textSize', 'textStyle', 'textWidth', 'textAscent', 'textDescent',
+            'loadFont', 'text', 'textFont',
+            // Image & Pixels
+            'createImage', 'saveCanvas', 'saveFrames', 'loadImage', 'image', 'tint', 'noTint', 'imageMode',
+            'pixels', 'blend', 'copy', 'filter', 'get', 'loadPixels', 'set', 'updatePixels',
+            // Math & Noise & Random
+            'createVector', 'abs', 'ceil', 'constrain', 'dist', 'exp', 'floor', 'lerp', 'log', 'mag',
+            'map', 'max', 'min', 'norm', 'pow', 'round', 'sq', 'sqrt', 'fract',
+            'acos', 'asin', 'atan', 'atan2', 'cos', 'sin', 'tan', 'degrees', 'radians', 'angleMode',
+            'randomSeed', 'random', 'randomGaussian', 'noise', 'noiseDetail', 'noiseSeed',
+            // Constants
+            'HALF_PI', 'PI', 'QUARTER_PI', 'TAU', 'TWO_PI', 'DEGREES', 'RADIANS',
+            'CORNER', 'CORNERS', 'RADIUS', 'CENTER', 'TOP', 'BOTTOM', 'BASELINE',
+            'POINTS', 'LINES', 'LINE_STRIP', 'LINE_LOOP', 'TRIANGLES', 'TRIANGLE_FAN', 'TRIANGLE_STRIP',
+            'QUADS', 'QUAD_STRIP', 'TESS', 'CLOSE', 'OPEN', 'CHORD', 'PIE', 'PROJECT', 'SQUARE', 'ROUND',
+            'BEVEL', 'MITER', 'RGB', 'HSB', 'HSL', 'AUTO', 'ALT', 'BACKSPACE', 'CONTROL', 'DELETE',
+            'DOWN_ARROW', 'ENTER', 'ESCAPE', 'LEFT_ARROW', 'OPTION', 'RETURN', 'RIGHT_ARROW', 'SHIFT',
+            'TAB', 'UP_ARROW', 'BLEND', 'REMOVE', 'ADD', 'DARKEST', 'LIGHTEST', 'DIFFERENCE', 'SUBTRACT',
+            'EXCLUSION', 'MULTIPLY', 'SCREEN', 'REPLACE', 'OVERLAY', 'HARD_LIGHT', 'SOFT_LIGHT', 'DODGE',
+            'BURN', 'THRESHOLD', 'GRAY', 'OPAQUE', 'INVERT', 'POSTERIZE', 'DILATE', 'ERODE', 'BLUR',
+            'NORMAL', 'BOLD', 'ITALIC', 'BOLDITALIC', 'CHAR', 'WORD', 'WEBGL', 'P2D',
+            // 3D Lights, Materials & Shaders
+            'ambientLight', 'directionalLight', 'pointLight', 'lights', 'specularColor', 'spotLight',
+            'noLights', 'loadShader', 'createShader', 'shader', 'resetShader', 'normalMaterial',
+            'texture', 'textureMode', 'textureWrap', 'ambientMaterial', 'emissiveMaterial', 'specularMaterial',
+            'shininess', 'camera', 'perspective', 'ortho', 'frustum', 'createCamera', 'setCamera',
+            // DOM & Graphics
+            'createGraphics', 'createCapture', 'createAudio', 'createVideo', 'select', 'selectAll',
+            'removeElements', 'createDiv', 'createP', 'createSpan', 'createImg', 'createA', 'createSlider',
+            'createButton', 'createCheckbox', 'createSelect', 'createRadio', 'createColorPicker', 'createInput',
+            'createFileInput', 'createElement'
+        ]);
+
+        // DOM Elements
+        const inputEl = document.getElementById('inputCode');
+        const outputEl = document.getElementById('outputCode');
+        const varNameEl = document.getElementById('varName');
+        const sourceSlotEl = document.getElementById('sourceSlot');
+        const includeInitEl = document.getElementById('includeInit');
+        const includeOutEl = document.getElementById('includeOut');
+        const dropZone = document.getElementById('dropZone');
+        const fileInput = document.getElementById('fileInput');
+
+        // Extract code if input is Markdown
+        function extractFromMarkdown(text) {
+            const mdRegex = /```(?:javascript|js|p5|processing)?\s*([\s\S]*?)```/gi;
+            let matches = [];
+            let match;
+            while ((match = mdRegex.exec(text)) !== null) {
+                matches.push(match[1].trim());
+            }
+            return matches.length > 0 ? matches.join('\n\n') : text;
+        }
+
+        // Helper to find matching closing brace '}' starting from an opening brace '{' index
+        function findMatchingBrace(str, openIndex) {
+            let depth = 0;
+            let inString = false;
+            let stringChar = '';
+            let inLineComment = false;
+            let inBlockComment = false;
+
+            for (let i = openIndex; i < str.length; i++) {
+                const char = str[i];
+                const nextChar = str[i + 1];
+
+                if (inLineComment) {
+                    if (char === '\n') inLineComment = false;
+                    continue;
+                }
+                if (inBlockComment) {
+                    if (char === '*' && nextChar === '/') {
+                        inBlockComment = false;
+                        i++;
+                    }
+                    continue;
+                }
+                if (inString) {
+                    if (char === '\\') {
+                        i++; // skip escaped char
+                    } else if (char === stringChar) {
+                        inString = false;
+                    }
+                    continue;
+                }
+
+                // Check comments & strings start
+                if (char === '/' && nextChar === '/') {
+                    inLineComment = true;
+                    i++;
+                    continue;
+                }
+                if (char === '/' && nextChar === '*') {
+                    inBlockComment = true;
+                    i++;
+                    continue;
+                }
+                if (char === '"' || char === "'" || char === '`') {
+                    inString = true;
+                    stringChar = char;
+                    continue;
+                }
+
+                if (char === '{') depth++;
+                else if (char === '}') {
+                    depth--;
+                    if (depth === 0) return i;
+                }
+            }
+            return -1;
+        }
+
+        // Unwrap function setup() and transform function draw() / event functions
+        function transformLifecycleFunctions(code, prefix) {
+            let result = code;
+
+            // 1. Unwrap setup() so its body runs immediately in live-coding
+            const setupRegex = /\bfunction\s+setup\s*\(\s*\)\s*\{/;
+            let setupMatch = setupRegex.exec(result);
+            while (setupMatch) {
+                const openBraceIdx = setupMatch.index + setupMatch[0].length - 1;
+                const closeBraceIdx = findMatchingBrace(result, openBraceIdx);
+                if (closeBraceIdx !== -1) {
+                    let innerBody = result.slice(openBraceIdx + 1, closeBraceIdx);
+                    // Remove createCanvas(...) and describe(...) calls as Hydra manages the canvas
+                    innerBody = innerBody.replace(/^[ \t]*(?:createCanvas|describe)\s*\([^;]*\)\s*;?[ \t]*\r?\n?/gm, '');
+                    // Dedent inner body by 2 spaces or 1 tab if indented
+                    innerBody = innerBody.replace(/^(?:  |\t)/gm, '').trim();
+
+                    const before = result.slice(0, setupMatch.index);
+                    const after = result.slice(closeBraceIdx + 1);
+                    result = before + innerBody + after;
+                } else {
+                    break;
+                }
+                setupMatch = setupRegex.exec(result);
+            }
+
+            // 2. Convert p5 lifecycle & event functions: function draw() { -> p5.draw = () => {
+            const p5EventHooks = [
+                'draw', 'preload', 'mousePressed', 'mouseReleased', 'mouseClicked',
+                'doubleClicked', 'mouseMoved', 'mouseDragged', 'mouseWheel',
+                'keyPressed', 'keyReleased', 'keyTyped', 'touchStarted', 'touchMoved',
+                'touchEnded', 'deviceMoved', 'deviceTurned', 'deviceShaken', 'windowResized'
+            ];
+
+            const hookPattern = new RegExp(`\\bfunction\\s+(${p5EventHooks.join('|')})\\s*\\(([^)]*)\\)\\s*\\{`, 'g');
+            result = result.replace(hookPattern, `${prefix}.$1 = ($2) => {`);
+
+            return result;
+        }
+
+        // Tokenize JS code to safely prefix p5 identifiers without touching strings, comments, or object properties
+        function prefixP5Identifiers(code, prefix) {
+            // Regex matches:
+            // 1. Single-line comments // ...
+            // 2. Multi-line comments /* ... */
+            // 3. Strings ("...", '...', `...`)
+            // 4. Property accesses (.identifier)
+            // 5. Identifiers ([a-zA-Z_$][a-zA-Z0-9_$]*)
+            const tokenRegex = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\.[a-zA-Z_$][a-zA-Z0-9_$]*|\b[a-zA-Z_$][a-zA-Z0-9_$]*\b)/g;
+
+            // Collect user-declared variables/functions so we don't accidentally prefix local variables named like p5 vars (e.g., 'text', 'scale', 'x')
+            const userDeclared = new Set();
+            const declRegex = /\b(?:let|const|var|function)\s+([a-zA-Z_$][a-zA-Z0-9_$]*)/g;
+            let dMatch;
+            while ((dMatch = declRegex.exec(code)) !== null) {
+                userDeclared.add(dMatch[1]);
+            }
+
+            return code.replace(tokenRegex, (token, _group, offset, fullStr) => {
+                // Ignore comments, strings, and already-dotted properties (.width, .fill)
+                if (
+                    token.startsWith('//') ||
+                    token.startsWith('/*') ||
+                    token.startsWith('"') ||
+                    token.startsWith("'") ||
+                    token.startsWith('`') ||
+                    token.startsWith('.')
+                ) {
+                    return token;
+                }
+
+                // Check if token is a p5 global identifier and NOT overridden by a user declaration
+                if (P5_IDENTIFIERS.has(token) && !userDeclared.has(token)) {
+                    // Check if it's an object key (e.g. { width: 100 })
+                    const afterToken = fullStr.slice(offset + token.length).trimStart();
+                    const beforeToken = fullStr.slice(0, offset).trimEnd();
+                    if (afterToken.startsWith(':') && !beforeToken.endsWith('?')) {
+                        return token;
+                    }
+                    return `${prefix}.${token}`;
+                }
+
+                return token;
+            });
+        }
+
+        // Main Transpilation Pipeline
+        function transpile() {
+            const rawInput = inputEl.value;
+            const prefix = varNameEl.value.trim() || 'p5';
+            const sourceSlot = sourceSlotEl.value;
+            const includeInit = includeInitEl.checked;
+            const includeOut = includeOutEl.checked;
+
+            if (!rawInput.trim()) {
+                outputEl.value = '';
+                return;
+            }
+
+            try {
+                // Step 1: Extract from markdown if applicable
+                let code = extractFromMarkdown(rawInput);
+
+                // Step 2: Transform setup(), draw(), and event hooks
+                code = transformLifecycleFunctions(code, prefix);
+
+                // Step 3: Prefix all p5 global functions and variables
+                code = prefixP5Identifiers(code, prefix);
+
+                // Clean up excessive blank lines
+                code = code.replace(/\n{3,}/g, '\n\n').trim();
+
+                // Step 4: Assemble Hydra wrapper
+                let outputLines = [];
+
+                if (includeInit) {
+                    outputLines.push(`// Inicializar instancia de p5 (ejecutar una vez)`);
+                    outputLines.push(`${prefix} = new P5()`);
+                    outputLines.push(``);
+                }
+
+                // Add clear() if there's no draw loop or background call, or as clean slate
+                if (!code.includes(`${prefix}.draw`) && !code.includes(`${prefix}.background`)) {
+                    outputLines.push(`${prefix}.clear()`);
+                }
+
+                outputLines.push(code);
+                outputLines.push(``);
+                outputLines.push(`// Conectar el canvas de p5 como fuente en Hydra`);
+                outputLines.push(`${sourceSlot}.init({src: ${prefix}.canvas})`);
+
+                if (includeOut) {
+                    outputLines.push(``);
+                    outputLines.push(`// Renderizar fuente (lista para modular y operar)`);
+                    outputLines.push(`src(${sourceSlot}).out()`);
+                }
+
+                outputEl.value = outputLines.join('\n');
+            } catch (err) {
+                outputEl.value = `// Error al parsear el código:\n// ${err.message}`;
+            }
+        }
+
+        // Event Listeners for Live Conversion
+        inputEl.addEventListener('input', transpile);
+        varNameEl.addEventListener('input', transpile);
+        sourceSlotEl.addEventListener('change', transpile);
+        includeInitEl.addEventListener('change', transpile);
+        includeOutEl.addEventListener('change', transpile);
+
+        // Drag and Drop Handling
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+            }, false);
+        });
+
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.add('drag-active'), false);
+        });
+
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropZone.addEventListener(eventName, () => dropZone.classList.remove('drag-active'), false);
+        });
+
+        dropZone.addEventListener('drop', (e) => {
+            const files = e.dataTransfer.files;
+            if (files.length > 0) handleFile(files[0]);
+        });
+
+        fileInput.addEventListener('change', (e) => {
+            if (e.target.files.length > 0) handleFile(e.target.files[0]);
+        });
+
+        function handleFile(file) {
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                inputEl.value = e.target.result;
+                transpile();
+                showToast(`Archivo "${file.name}" cargado y convertido`);
+            };
+            reader.readAsText(file);
+        }
+
+        // Clipboard Actions (with iFrame-safe execCommand fallback)
+        function copyOutput() {
+            if (!outputEl.value) {
+                showToast('No hay código para copiar');
+                return;
+            }
+            outputEl.select();
+            outputEl.setSelectionRange(0, 99999);
+            try {
+                document.execCommand('copy');
+                showToast('¡Código Hydra copiado al portapapeles!');
+            } catch (err) {
+                showToast('Error al copiar. Selecciona y usa Ctrl+C.');
+            }
+            window.getSelection().removeAllRanges();
+        }
+
+        async function pasteFromClipboard() {
+            try {
+                const text = await navigator.clipboard.readText();
+                if (text) {
+                    inputEl.value = text;
+                    transpile();
+                    showToast('Código pegado desde el portapapeles');
+                }
+            } catch (err) {
+                inputEl.focus();
+                showToast('Usa Ctrl+V / Cmd+V dentro del editor izquierdo');
+            }
+        }
+
+        function downloadHydraFile() {
+            if (!outputEl.value) return;
+            const blob = new Blob([outputEl.value], { type: 'text/javascript' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = 'hydra_p5_source.js';
+            a.click();
+            URL.revokeObjectURL(url);
+            showToast('Descargando hydra_p5_source.js');
+        }
+
+        function clearAll() {
+            inputEl.value = '';
+            outputEl.value = '';
+            fileInput.value = '';
+        }
+
+        function loadExample() {
+            inputEl.value = `function setup() {
+  createCanvas(windowWidth, windowHeight);
+  // Help blind or low-vision users understand your sketch
+  describe("A 400 by 400 pixel gray canvas.");
+  textAlign(CENTER);
+  textSize(200);
+  background(240, 0, 175);
+  text("<br><br>", width / 2, height / 2);
+}
+
+function draw() {
+  noFill();
+  stroke(255, 200);
+  strokeWeight(2);
+  let r = sin(frameCount * 0.05) * 150 + 200;
+  circle(mouseX || width / 2, mouseY || height / 2, r);
+}`;
+            transpile();
+            showToast('Ejemplo cargado');
+        }
+
+        // Custom Toast Notification
+        let toastTimeout;
+        function showToast(message) {
+            const toast = document.getElementById('toast');
+            const toastMsg = document.getElementById('toastMsg');
+            toastMsg.textContent = message;
+            toast.classList.remove('hidden');
+            // Trigger reflow
+            void toast.offsetWidth;
+            toast.classList.remove('translate-y-2', 'opacity-0');
+            
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toast.classList.add('translate-y-2', 'opacity-0');
+                setTimeout(() => toast.classList.add('hidden'), 300);
+            }, 2500);
+        }
+
+        // Load initial example on startup so user sees it working immediately
+        window.addEventListener('DOMContentLoaded', () => {
+            inputEl.value = `function setup() {
+  createCanvas(windowWidth, windowHeight);
+  // Help blind or low-vision users understand your sketch
+  describe("A 400 by 400 pixel gray canvas.");
+  textAlign(CENTER);
+  textSize(200);
+  background(240,0,175);
+  text("<br><br>",width/2,height/2);
+}`;
+            transpile();
+        });
+    </script>
+</body>
+</html>
