@@ -48,6 +48,11 @@ https://bruveping.github.io/pruebas_pagina_web_2026/Calculadora_de_Prestamo_Moda
 P5_a_hydtra_transpiler [P5_a_hydtra_transpiler](https://bruveping.github.io/pruebas_pagina_web_2026/P5_a_hydtra_transpiler/) <br>
 https://bruveping.github.io/pruebas_pagina_web_2026/P5_a_hydtra_transpiler/ 
 
+## generador_de_bajos_2026
+generador_de_bajos_2026 [generador_de_bajos_2026](https://bruveping.github.io/pruebas_pagina_web_2026/generador_de_bajos_2026/) <br>
+https://bruveping.github.io/pruebas_pagina_web_2026/generador_de_bajos_2026/ 
+
+
 
 
 
