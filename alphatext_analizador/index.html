@@ -89,6 +89,9 @@
                 </div>
             </div>
             <div class="flex items-center gap-2.5">
+                <button id="btn-export-svg" type="button" class="bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-medium px-4 py-2 rounded-lg shadow transition flex items-center gap-2" title="Descargar todas las tarjetas en un único SVG editable">
+                    <span>⬇️</span> <span id="btn-export-svg-label">Descargar SVG</span>
+                </button>
                 <button onclick="window.print()" type="button" class="bg-sky-600 hover:bg-sky-500 text-white text-sm font-medium px-4 py-2 rounded-lg shadow transition flex items-center gap-2" title="Imprimir o guardar como PDF">
                     <span>🖨️</span> Imprimir PDF
                 </button>
@@ -939,6 +942,265 @@
 
             return svg;
         }
+
+        /**
+         * Exporta el encabezado y TODAS las tarjetas a un único SVG editable.
+         * - Textos como <text> reales (no trazados), editables en Inkscape / Illustrator / Figma.
+         * - Cada tarjeta es un grupo (#tarjeta-N) con subgrupos: tablero, marcas, trastes,
+         *   cuerdas, conexiones y notas.
+         * - Se omiten las áreas de clic invisibles y los controles de la interfaz.
+         */
+        function buildExportSVG() {
+            if (state.diagrams.length === 0) return null;
+
+            const NS = 'http://www.w3.org/2000/svg';
+            const FONT = "Inter, Helvetica, Arial, sans-serif";
+            const el = (tag, attrs = {}, text) => {
+                const e = document.createElementNS(NS, tag);
+                Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v));
+                if (text !== undefined) e.textContent = text;
+                return e;
+            };
+
+            // Medición de texto (para el ancho de las "píldoras"); con respaldo aproximado
+            let measureCtx = null;
+            try { measureCtx = document.createElement('canvas').getContext('2d'); } catch (_) {}
+            const textWidth = (str, font, fallbackPx) => {
+                if (measureCtx) {
+                    measureCtx.font = font;
+                    return measureCtx.measureText(str).width;
+                }
+                return str.length * fallbackPx;
+            };
+
+            // Medidas del layout (px)
+            const MARGIN = 24, GAP = 16, CARD_W = 240, PAD = 14;
+            const HEADER_H = 72, HEADER_GAP = 16;
+            const CARD_TOP = 72; // altura de la cabecera interna de cada tarjeta
+
+            const n = state.diagrams.length;
+            const cols = Math.max(1, Math.min(state.columns, n));
+            const contentW = Math.max(cols * CARD_W + (cols - 1) * GAP, 2 * CARD_W + GAP);
+            const totalW = contentW + MARGIN * 2;
+
+            // Construir los diapasones y medirlos
+            const items = state.diagrams.map((diagram) => {
+                const svg = buildFretboardSVG(diagram);
+                const [, , w, h] = svg.getAttribute('viewBox').split(' ').map(Number);
+                return { diagram, svg, w, h };
+            });
+
+            // Alturas por fila (todas las tarjetas de una fila miden lo mismo, como en pantalla)
+            const rows = [];
+            for (let i = 0; i < n; i += cols) rows.push(items.slice(i, i + cols));
+            const rowHeights = rows.map(row => {
+                const maxSvgH = Math.max(...row.map(it => it.h));
+                return CARD_TOP + maxSvgH + 8 + 32;
+            });
+
+            const gridY = MARGIN + HEADER_H + HEADER_GAP;
+            const totalH = gridY + rowHeights.reduce((a, b) => a + b, 0) + (rows.length - 1) * GAP + MARGIN;
+
+            // Raíz
+            const root = el('svg', {
+                xmlns: NS,
+                width: totalW,
+                height: totalH,
+                viewBox: `0 0 ${totalW} ${totalH}`,
+                'font-family': FONT
+            });
+            root.appendChild(el('title', {}, state.meta.title || 'Tarjetas de diapasón'));
+
+            // Capa: fondo
+            const gBg = el('g', { id: 'fondo' });
+            gBg.appendChild(el('rect', { x: 0, y: 0, width: totalW, height: totalH, fill: '#f8fafc' }));
+            root.appendChild(gBg);
+
+            // Capa: encabezado
+            const gHead = el('g', { id: 'encabezado' });
+            gHead.appendChild(el('rect', {
+                x: MARGIN, y: MARGIN, width: contentW, height: HEADER_H,
+                rx: 12, fill: '#ffffff', stroke: '#e2e8f0', 'stroke-width': 1
+            }));
+            if (state.meta.title) {
+                gHead.appendChild(el('text', {
+                    id: 'titulo', x: MARGIN + 20, y: MARGIN + 33,
+                    'font-size': 20, 'font-weight': 700, fill: '#0f172a'
+                }, state.meta.title));
+            }
+            if (state.meta.subtitle) {
+                gHead.appendChild(el('text', {
+                    id: 'subtitulo', x: MARGIN + 20, y: MARGIN + 55,
+                    'font-size': 14, fill: '#64748b'
+                }, state.meta.subtitle));
+            }
+            if (state.meta.tempo) {
+                const tempoStr = `♩ = ${state.meta.tempo} BPM`;
+                const tw = textWidth(tempoStr, `600 12px ${FONT}`, 7) + 24;
+                const px = MARGIN + contentW - 20 - tw;
+                const py = MARGIN + (HEADER_H - 28) / 2;
+                const gTempo = el('g', { id: 'tempo' });
+                gTempo.appendChild(el('rect', {
+                    x: px, y: py, width: tw, height: 28, rx: 14,
+                    fill: '#f1f5f9', stroke: '#e2e8f0', 'stroke-width': 1
+                }));
+                gTempo.appendChild(el('text', {
+                    x: px + tw / 2, y: py + 18, 'text-anchor': 'middle',
+                    'font-size': 12, 'font-weight': 600, fill: '#334155'
+                }, tempoStr));
+                gHead.appendChild(gTempo);
+            }
+            root.appendChild(gHead);
+
+            // Capa: tarjetas
+            const gCards = el('g', { id: 'tarjetas' });
+            let cardNumber = 0;
+            let rowY = gridY;
+
+            rows.forEach((row, rIdx) => {
+                const cardH = rowHeights[rIdx];
+                const maxSvgH = Math.max(...row.map(it => it.h));
+
+                row.forEach((item, cIdx) => {
+                    cardNumber++;
+                    const { diagram, svg, w: svgW } = item;
+                    const x0 = MARGIN + cIdx * (CARD_W + GAP);
+                    const y0 = rowY;
+
+                    const gCard = el('g', {
+                        id: `tarjeta-${cardNumber}`,
+                        transform: `translate(${x0} ${y0})`
+                    });
+
+                    // Fondo de la tarjeta
+                    gCard.appendChild(el('rect', {
+                        id: `t${cardNumber}-fondo`,
+                        x: 0, y: 0, width: CARD_W, height: cardH,
+                        rx: 12, fill: '#ffffff', stroke: '#e2e8f0', 'stroke-width': 1
+                    }));
+
+                    // Insignia (subtítulo en mayúsculas)
+                    const badgeStr = String(diagram.subtitle || '').toUpperCase();
+                    if (badgeStr) {
+                        const bw = textWidth(badgeStr, `700 10px ${FONT}`, 6.6) + badgeStr.length * 0.5 + 16;
+                        const gBadge = el('g', { id: `t${cardNumber}-insignia` });
+                        gBadge.appendChild(el('rect', {
+                            x: PAD, y: PAD, width: bw, height: 18, rx: 4, fill: '#f1f5f9'
+                        }));
+                        gBadge.appendChild(el('text', {
+                            x: PAD + 8, y: PAD + 12.5,
+                            'font-size': 10, 'font-weight': 700, 'letter-spacing': 0.5, fill: '#475569'
+                        }, badgeStr));
+                        gCard.appendChild(gBadge);
+                    }
+
+                    // Título
+                    gCard.appendChild(el('text', {
+                        id: `t${cardNumber}-titulo`,
+                        x: PAD, y: 54, 'font-size': 16, 'font-weight': 700, fill: '#0f172a'
+                    }, diagram.title || ''));
+
+                    // Línea divisoria superior
+                    gCard.appendChild(el('line', {
+                        x1: PAD, x2: CARD_W - PAD, y1: 64, y2: 64, stroke: '#f1f5f9', 'stroke-width': 1
+                    }));
+
+                    // Diapasón: clasificar los elementos del SVG en subgrupos
+                    const layers = {
+                        tablero: [], marcas: [], trastes: [], 'num-traste': [],
+                        cuerdas: [], conexiones: [], notas: []
+                    };
+                    Array.from(svg.children).forEach((node) => {
+                        const tag = node.tagName.toLowerCase();
+                        if (node.getAttribute('fill') === 'transparent') { node.remove(); return; } // áreas de clic
+                        node.removeAttribute('style');
+                        if (tag === 'rect') layers.tablero.push(node);
+                        else if (tag === 'circle') layers.marcas.push(node);
+                        else if (tag === 'text') layers['num-traste'].push(node);
+                        else if (tag === 'line') {
+                            if (node.getAttribute('stroke-linecap') === 'round') layers.conexiones.push(node);
+                            else if (node.getAttribute('y1') === node.getAttribute('y2')) layers.trastes.push(node);
+                            else layers.cuerdas.push(node);
+                        } else if (tag === 'g') {
+                            node.querySelectorAll('[stroke-dasharray]').forEach(r => r.remove()); // anillo de selección
+                            layers.notas.push(node);
+                        }
+                    });
+
+                    const gBoard = el('g', {
+                        id: `t${cardNumber}-diapason`,
+                        transform: `translate(${(CARD_W - svgW) / 2} ${CARD_TOP})`
+                    });
+                    Object.entries(layers).forEach(([name, nodes]) => {
+                        if (nodes.length === 0) return;
+                        const g = el('g', { id: `t${cardNumber}-${name}` });
+                        nodes.forEach(nd => g.appendChild(nd));
+                        gBoard.appendChild(g);
+                    });
+                    gCard.appendChild(gBoard);
+
+                    // Pie
+                    const footerLineY = CARD_TOP + maxSvgH + 8;
+                    const footerTextY = footerLineY + 19;
+                    gCard.appendChild(el('line', {
+                        x1: PAD, x2: CARD_W - PAD, y1: footerLineY, y2: footerLineY,
+                        stroke: '#f1f5f9', 'stroke-width': 1
+                    }));
+
+                    const footerLeft = el('text', {
+                        id: `t${cardNumber}-pie-traste`,
+                        x: PAD, y: footerTextY, 'font-size': 11, fill: '#64748b'
+                    });
+                    footerLeft.appendChild(document.createTextNode('Traste: '));
+                    footerLeft.appendChild(el('tspan', { 'font-weight': 700 }, `${diagram.minFret}fr`));
+                    footerLeft.appendChild(document.createTextNode(` (${diagram.numFrets} tr.)`));
+                    gCard.appendChild(footerLeft);
+
+                    gCard.appendChild(el('text', {
+                        id: `t${cardNumber}-pie-notas`,
+                        x: CARD_W - PAD, y: footerTextY, 'text-anchor': 'end',
+                        'font-size': 11, fill: '#64748b'
+                    }, `${diagram.notes.length} notas`));
+
+                    gCards.appendChild(gCard);
+                });
+
+                rowY += cardH + GAP;
+            });
+
+            root.appendChild(gCards);
+            return root;
+        }
+
+        function exportCardsToSVG() {
+            const root = buildExportSVG();
+            const label = document.getElementById('btn-export-svg-label');
+            if (!root) {
+                const prev = label.textContent;
+                label.textContent = 'Sin tarjetas';
+                setTimeout(() => { label.textContent = prev; }, 1800);
+                return;
+            }
+
+            const xml = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(root);
+            const blob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+
+            const slug = (state.meta.title || 'tarjetas')
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+                .toLowerCase() || 'tarjetas';
+
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${slug}.svg`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        document.getElementById('btn-export-svg').addEventListener('click', exportCardsToSVG);
 
         function isLightHex(hex) {
             const clean = hex.replace('#', '');
