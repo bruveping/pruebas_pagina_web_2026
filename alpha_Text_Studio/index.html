@@ -39,7 +39,10 @@
         /* Visor de alphaTab */
         .alphaTab-wrapper {
             height: 100%;
+            box-sizing: border-box;
+            padding: 1rem;
             overflow-y: auto;
+            overflow-x: auto;
             background: #f8fafc;
             color: #0f172a;
         }
@@ -49,10 +52,9 @@
         .at-selection-wrapper { background: rgba(59, 130, 246, 0.1) !important; }
         /* Barra violeta que marca el pulso que suena */
         .at-cursor-beat {
-            background: rgba(99, 102, 241, 0.95) !important;
-            width: 3px !important;
-            box-shadow: 0 0 8px rgba(99, 102, 241, 0.8);
-            border-radius: 2px;
+            background: #6366f1 !important;
+            width: 500px !important; /* alphaTab lo escala x0.01 → 5px visibles */
+            opacity: 0.95;
         }
         /* Nota/pulso activo coloreado en el pentagrama y la tablatura */
         .at-highlight * { fill: #4f46e5 !important; stroke: #4f46e5 !important; }
@@ -277,7 +279,7 @@
     <!-- Contenedor Central (Editor + Visor Multi-Track) -->
     <main class="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
         <!-- Panel Izquierdo: Editor Ace + Zona Drag & Drop -->
-        <div id="editor-dropzone" class="w-full md:w-1/2 h-1/2 md:h-full border-b md:border-b-0 md:border-r border-slate-700 relative">
+        <div id="editor-dropzone" class="w-full md:w-1/2 md:shrink-0 h-1/2 md:h-full border-b md:border-b-0 border-slate-700 relative">
             <div id="editor-container">
                 <div id="editor"></div>
             </div>
@@ -288,10 +290,13 @@
             </div>
         </div>
         
+        <!-- Divisor arrastrable -->
+        <div id="splitter" class="hidden md:block w-2 shrink-0 cursor-col-resize bg-slate-700 hover:bg-blue-500 active:bg-blue-500 transition-colors touch-none" title="Arrastra para cambiar el ancho (doble clic: 50/50)"></div>
+
         <!-- Panel Derecho: Visor alphaTab -->
-        <div class="w-full md:w-1/2 h-1/2 md:h-full relative shadow-inner">
+        <div class="w-full md:w-auto md:flex-1 min-w-0 h-1/2 md:h-full relative shadow-inner">
             <div class="alphaTab-wrapper" id="alphaTab-container">
-                <div id="alphaTab" class="p-4 md:p-8 flex justify-center"></div>
+                <div id="alphaTab" style="width:100%"></div>
             </div>
             <!-- Overlay de Carga -->
             <div id="loading-overlay" class="absolute inset-0 bg-slate-50/80 flex flex-col items-center justify-center z-10 transition-opacity duration-300">
@@ -493,13 +498,25 @@
             if (b - a < 1) return;
             api.playbackRange = { startTick: Math.round(a), endTick: Math.round(b) };
         }
+        // Posición elegida: último clic en la partitura / barra, o el punto de reproducción.
+        // (Con una región activa alphaTab limita el clic a ella, por eso la guardamos aparte.)
+        let pickTick = 0, pickAt = 0;
+        const pick = (t) => { pickTick = t; pickAt = performance.now(); };
+        const getTotal = () => {
+            if (totalTicks) return totalTicks;
+            const m = api.score.masterBars, l = m[m.length - 1];
+            return l.start + l.calculateDuration();
+        };
+        api.beatMouseUp.on((beat) => { if (beat) pick(beat.absolutePlaybackStart); });
         $('btn-a').onclick = () => {
-            const r = api.playbackRange;
-            setRange(api.tickPosition, r ? Math.max(r.endTick, api.tickPosition + 1) : totalTicks);
+            const r = api.playbackRange, end = getTotal();
+            setRange(pickTick, r && r.endTick > pickTick ? r.endTick : end);
+            showToast("Inicio (A) marcado");
         };
         $('btn-b').onclick = () => {
             const r = api.playbackRange;
-            setRange(r ? Math.min(r.startTick, api.tickPosition - 1) : 0, api.tickPosition);
+            setRange(r && r.startTick < pickTick ? r.startTick : 0, pickTick);
+            showToast("Fin (B) marcado");
         };
         $('btn-clear-range').onclick = () => { api.playbackRange = null; api.isLooping = false; setToggle('btn-loop', false); showToast("Región quitada"); };
         function drawRegion(a, b) {
@@ -523,6 +540,7 @@
         }
         api.playerPositionChanged.on((e) => {
             totalTicks = e.endTick;
+            if (api.playerState === 1 && performance.now() - pickAt > 1500) pickTick = e.currentTick;
             $('time-cur').textContent = fmt(e.currentTime);
             $('time-total').textContent = fmt(e.endTime);
             setProgress(e.endTick ? e.currentTick / e.endTick : 0);
@@ -537,13 +555,14 @@
             if (!totalTicks) return;
             seek.setPointerCapture(e.pointerId);
             drag = { shift: e.shiftKey, start: ratioOf(e) };
+            pick(drag.start * totalTicks);
             if (!drag.shift) { api.tickPosition = drag.start * totalTicks; setProgress(drag.start); }
         });
         seek.addEventListener('pointermove', (e) => {
             if (!drag) return;
             const r = ratioOf(e);
             if (drag.shift) drawRegion(Math.min(r, drag.start) * totalTicks, Math.max(r, drag.start) * totalTicks);
-            else { api.tickPosition = r * totalTicks; setProgress(r); }
+            else { api.tickPosition = r * totalTicks; setProgress(r); pick(r * totalTicks); }
         });
         seek.addEventListener('pointerup', (e) => {
             if (!drag) return;
@@ -870,6 +889,24 @@
             }
             editor.resize();
         };
+
+        // Divisor: ajustar el ancho del editor / visor (alphaTab re-renderiza solo al cambiar el tamaño)
+        (() => {
+            const split = $('splitter'), left = $('editor-dropzone'), main = left.parentElement;
+            let dragging = false;
+            split.addEventListener('pointerdown', (e) => { dragging = true; split.setPointerCapture(e.pointerId); document.body.style.userSelect = 'none'; });
+            split.addEventListener('pointermove', (e) => {
+                if (!dragging) return;
+                const r = main.getBoundingClientRect();
+                const w = Math.min(r.width - 320, Math.max(240, e.clientX - r.left));
+                left.style.width = w + 'px';
+                editor.resize();
+            });
+            const stop = () => { dragging = false; document.body.style.userSelect = ''; editor.resize(); };
+            split.addEventListener('pointerup', stop);
+            split.addEventListener('pointercancel', stop);
+            split.addEventListener('dblclick', () => { left.style.width = ''; editor.resize(); });
+        })();
     </script>
 </body>
 </html>
