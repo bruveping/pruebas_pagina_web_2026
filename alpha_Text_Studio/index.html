@@ -241,13 +241,13 @@
                 <button id="btn-play" class="tb-btn play" title="Reproducir / Pausar (Espacio)"><i id="icon-play" class="fas fa-play"></i></button>
                 <button id="btn-stop" class="tb-btn" title="Detener (inicio)"><i class="fas fa-stop"></i></button>
                 <button id="btn-loop" class="tb-btn" title="Bucle (L)"><i class="fas fa-repeat"></i></button>
-                <button id="btn-a" class="tb-btn font-bold" title="Marcar inicio de la región (A) en la posición actual">A</button>
-                <button id="btn-b" class="tb-btn font-bold" title="Marcar fin de la región (B) en la posición actual">B</button>
-                <button id="btn-clear-range" class="tb-btn" title="Quitar región de bucle"><i class="fas fa-xmark"></i></button>
+                <button id="btn-a" class="tb-btn font-bold" title="Marcar compás inicial (A) o cerrar isla">A</button>
+                <button id="btn-b" class="tb-btn font-bold" title="Marcar compás final (B) o cerrar isla">B</button>
+                <button id="btn-clear-range" class="tb-btn" title="Quitar isla de bucle (Esc)"><i class="fas fa-xmark"></i></button>
             </div>
             <div class="flex items-center gap-2 flex-1 min-w-[260px]">
                 <span id="time-cur" class="font-mono text-slate-300 w-10 text-right">0:00</span>
-                <div id="seek" class="relative flex-1 h-6 cursor-pointer touch-none" title="Clic/arrastrar: mover · Shift+arrastrar: crear región de bucle">
+                <div id="seek" class="relative flex-1 h-6 cursor-pointer touch-none" title="Clic/arrastrar: mover · Shift+arrastrar: crear isla de compases">
                     <div id="seek-track"><div id="seek-fill"></div><div id="seek-region"></div></div>
                     <div id="seek-knob"></div>
                 </div>
@@ -472,7 +472,7 @@
         api.tex(defaultText);
 
         // =========================================================================
-        // 5. CONTROLES DE REPRODUCCIÓN
+        // 5. CONTROLES DE REPRODUCCIÓN E ISLAS DE COMPASES
         // =========================================================================
         const $ = (id) => document.getElementById(id);
         const fmt = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); };
@@ -490,46 +490,177 @@
             if (e.stopped) { setProgress(0); clearNowPlaying(); }
         });
 
-        // Bucle y regiones
+        // Bucle e isla de compases para entrenar digitación
         const setToggle = (id, on) => $(id).classList.toggle('on', !!on);
         $('btn-loop').onclick = () => { api.isLooping = !api.isLooping; setToggle('btn-loop', api.isLooping); };
-        function setRange(a, b) {
-            if (a > b) [a, b] = [b, a];
-            if (b - a < 1) return;
-            api.playbackRange = { startTick: Math.round(a), endTick: Math.round(b) };
-        }
-        // Posición elegida: último clic en la partitura / barra, o el punto de reproducción.
-        // (Con una región activa alphaTab limita el clic a ella, por eso la guardamos aparte.)
+
+        // Posición elegida en ticks y marca pendiente para crear islas cerradas entre compases
         let pickTick = 0, pickAt = 0;
-        const pick = (t) => { pickTick = t; pickAt = performance.now(); };
-        const getTotal = () => {
-            if (totalTicks) return totalTicks;
-            const m = api.score.masterBars, l = m[m.length - 1];
-            return l.start + l.calculateDuration();
+        let pendingAnchor = null; // { kind: 'A' | 'B', barStart: number, barEnd: number, barIndex: number }
+        let suppressRangeToast = false;
+
+        const pick = (t) => {
+            pickTick = Math.max(0, Math.round(t));
+            pickAt = performance.now();
         };
-        api.beatMouseUp.on((beat) => { if (beat) pick(beat.absolutePlaybackStart); });
+
+        // Obtiene el compás (MasterBar) que contiene un tick dado
+        function getMasterBarAtTick(tick) {
+            const masterBars = api && api.score && api.score.masterBars;
+            if (!masterBars || masterBars.length === 0) return null;
+            const safeTick = Math.max(0, Math.round(tick));
+            for (let i = 0; i < masterBars.length; i++) {
+                const mb = masterBars[i];
+                const start = Math.round(mb.start);
+                const dur = Math.round(mb.calculateDuration());
+                const end = start + dur;
+                if (safeTick >= start && safeTick < end) {
+                    return { index: i, start, end, masterBar: mb };
+                }
+            }
+            const lastIdx = masterBars.length - 1;
+            const last = masterBars[lastIdx];
+            const lastStart = Math.round(last.start);
+            const lastEnd = lastStart + Math.round(last.calculateDuration());
+            return { index: lastIdx, start: lastStart, end: lastEnd, masterBar: last };
+        }
+
+        // Alinea dos ticks cualesquiera a compases completos [inicio del primer compás, fin del último compás]
+        function alignTicksToBarIsland(rawStart, rawEnd) {
+            const lo = Math.min(rawStart, rawEnd);
+            const hi = Math.max(rawStart, rawEnd);
+            const startInfo = getMasterBarAtTick(lo);
+            const endInfo = getMasterBarAtTick(Math.max(lo, hi - 1));
+            if (!startInfo || !endInfo) return null;
+            const islandStart = startInfo.start;
+            const islandEnd = Math.max(endInfo.end, islandStart + 1);
+            if (islandEnd <= islandStart) return null;
+            return {
+                startTick: islandStart,
+                endTick: islandEnd,
+                firstBar: startInfo.index + 1,
+                lastBar: endInfo.index + 1
+            };
+        }
+
+        // Aplica una isla de compases coherente y activa el bucle automáticamente
+        function setBarIslandRange(rawStart, rawEnd, labelPrefix = 'Isla de bucle') {
+            const aligned = alignTicksToBarIsland(rawStart, rawEnd);
+            if (!aligned) {
+                showToast("No se pudo delimitar el compás", "error");
+                return false;
+            }
+            pendingAnchor = null;
+            api.playbackRange = { startTick: aligned.startTick, endTick: aligned.endTick };
+            if (!api.isLooping) {
+                api.isLooping = true;
+                setToggle('btn-loop', true);
+            }
+            const barText = aligned.firstBar === aligned.lastBar
+                ? `compás ${aligned.firstBar}`
+                : `compases ${aligned.firstBar}–${aligned.lastBar}`;
+            showToast(`${labelPrefix}: ${barText}`, "success");
+            return true;
+        }
+
+        // Con una región activa alphaTab puede limitar el clic a ella; registramos el pulso clicado aparte
+        api.beatMouseUp.on((beat) => {
+            if (!beat) return;
+            const tick = (api.tickCache && typeof api.tickCache.getBeatStart === 'function')
+                ? api.tickCache.getBeatStart(beat)
+                : beat.absolutePlaybackStart;
+            pick(tick);
+        });
+
+        // Botón A: marca inicio del compás (o cierra isla si ya había una marca B previa)
         $('btn-a').onclick = () => {
-            const r = api.playbackRange, end = getTotal();
-            setRange(pickTick, r && r.endTick > pickTick ? r.endTick : end);
-            showToast("Inicio (A) marcado");
+            const info = getMasterBarAtTick(pickTick);
+            if (!info) {
+                showToast("Partitura aún no cargada", "error");
+                return;
+            }
+            if (pendingAnchor && pendingAnchor.kind === 'B') {
+                setBarIslandRange(info.start, pendingAnchor.barEnd, 'Isla activa');
+                return;
+            }
+            const currentRange = api.playbackRange;
+            if (currentRange && currentRange.endTick > info.start) {
+                setBarIslandRange(info.start, currentRange.endTick, 'Isla actualizada');
+                return;
+            }
+            pendingAnchor = { kind: 'A', barStart: info.start, barEnd: info.end, barIndex: info.index };
+            showToast(`Inicio A en compás ${info.index + 1} (marca B o arrastra con Shift para cerrar la isla)`);
         };
+
+        // Botón B: marca fin del compás (o cierra isla desde A o desde el compás actual)
         $('btn-b').onclick = () => {
-            const r = api.playbackRange;
-            setRange(r && r.startTick < pickTick ? r.startTick : 0, pickTick);
-            showToast("Fin (B) marcado");
+            const info = getMasterBarAtTick(pickTick);
+            if (!info) {
+                showToast("Partitura aún no cargada", "error");
+                return;
+            }
+            if (pendingAnchor && pendingAnchor.kind === 'A') {
+                setBarIslandRange(pendingAnchor.barStart, info.end, 'Isla activa');
+                return;
+            }
+            const currentRange = api.playbackRange;
+            if (currentRange && currentRange.startTick < info.end) {
+                setBarIslandRange(currentRange.startTick, info.end, 'Isla actualizada');
+                return;
+            }
+            pendingAnchor = { kind: 'B', barStart: info.start, barEnd: info.end, barIndex: info.index };
+            showToast(`Fin B en compás ${info.index + 1} (marca A para definir el inicio de la isla)`);
         };
-        $('btn-clear-range').onclick = () => { api.playbackRange = null; api.isLooping = false; setToggle('btn-loop', false); showToast("Región quitada"); };
+
+        // Limpiar isla y salir del bucle de región
+        function clearLoopIsland(notify = true) {
+            pendingAnchor = null;
+            suppressRangeToast = true;
+            try {
+                api.playbackRange = null;
+            } finally {
+                suppressRangeToast = false;
+            }
+            api.isLooping = false;
+            setToggle('btn-loop', false);
+            drawRegion(null, 0);
+            if (notify) showToast("Isla de bucle quitada");
+        }
+
+        $('btn-clear-range').onclick = () => clearLoopIsland(true);
+
         function drawRegion(a, b) {
             const el = $('seek-region');
-            if (!totalTicks || a == null) { el.style.display = 'none'; return; }
+            if (!totalTicks || a == null || b == null || b <= a) {
+                el.style.display = 'none';
+                el.style.left = '0%';
+                el.style.width = '0%';
+                return;
+            }
+            const startPct = Math.max(0, Math.min(100, (a / totalTicks) * 100));
+            const widthPct = Math.max(0, Math.min(100 - startPct, ((b - a) / totalTicks) * 100));
             el.style.display = 'block';
-            el.style.left = (a / totalTicks * 100) + '%';
-            el.style.width = ((b - a) / totalTicks * 100) + '%';
+            el.style.left = startPct + '%';
+            el.style.width = widthPct + '%';
         }
+
         api.playbackRangeChanged.on(() => {
             const r = api.playbackRange;
-            drawRegion(r ? r.startTick : null, r ? r.endTick : 0);
-            if (r && !api.isLooping) { api.isLooping = true; setToggle('btn-loop', true); showToast("Región de bucle activa", "success"); }
+            if (!r) {
+                drawRegion(null, 0);
+                return;
+            }
+            drawRegion(r.startTick, r.endTick);
+            if (!suppressRangeToast && !api.isLooping) {
+                api.isLooping = true;
+                setToggle('btn-loop', true);
+            }
+        });
+
+        // Al cargar una partitura, limpiar marcas pendientes
+        api.scoreLoaded.on(() => {
+            pendingAnchor = null;
+            drawRegion(null, 0);
         });
 
         // Barra de progreso / desplazamiento
@@ -544,9 +675,17 @@
             $('time-cur').textContent = fmt(e.currentTime);
             $('time-total').textContent = fmt(e.endTime);
             setProgress(e.endTick ? e.currentTick / e.endTick : 0);
-            const r = api.playbackRange; if (r) drawRegion(r.startTick, r.endTick);
+            const r = api.playbackRange;
+            if (r) drawRegion(r.startTick, r.endTick);
         });
-        api.midiLoaded.on((e) => { if (e && e.endTick) { totalTicks = e.endTick; $('time-total').textContent = fmt(e.endTime); } });
+        api.midiLoaded.on((e) => {
+            if (e && e.endTick) {
+                totalTicks = e.endTick;
+                $('time-total').textContent = fmt(e.endTime);
+                const r = api.playbackRange;
+                if (r) drawRegion(r.startTick, r.endTick);
+            }
+        });
 
         const seek = $('seek');
         const ratioOf = (e) => { const r = seek.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
@@ -561,14 +700,25 @@
         seek.addEventListener('pointermove', (e) => {
             if (!drag) return;
             const r = ratioOf(e);
-            if (drag.shift) drawRegion(Math.min(r, drag.start) * totalTicks, Math.max(r, drag.start) * totalTicks);
-            else { api.tickPosition = r * totalTicks; setProgress(r); pick(r * totalTicks); }
+            if (drag.shift) {
+                const preview = alignTicksToBarIsland(drag.start * totalTicks, r * totalTicks);
+                if (preview) drawRegion(preview.startTick, preview.endTick);
+                else drawRegion(Math.min(r, drag.start) * totalTicks, Math.max(r, drag.start) * totalTicks);
+            } else {
+                api.tickPosition = r * totalTicks;
+                setProgress(r);
+                pick(r * totalTicks);
+            }
         });
         seek.addEventListener('pointerup', (e) => {
             if (!drag) return;
             const r = ratioOf(e);
-            if (drag.shift && Math.abs(r - drag.start) > 0.005) setRange(drag.start * totalTicks, r * totalTicks);
-            else if (drag.shift) { const pr = api.playbackRange; drawRegion(pr ? pr.startTick : null, pr ? pr.endTick : 0); }
+            if (drag.shift && Math.abs(r - drag.start) > 0.005) {
+                setBarIslandRange(drag.start * totalTicks, r * totalTicks, 'Isla por arrastre');
+            } else if (drag.shift) {
+                const pr = api.playbackRange;
+                drawRegion(pr ? pr.startTick : null, pr ? pr.endTick : 0);
+            }
             drag = null;
         });
 
@@ -582,7 +732,7 @@
             api.updateSettings();
         };
 
-        // Atajos: Espacio = play/pausa, L = bucle, Esc = quitar región
+        // Atajos: Espacio = play/pausa, L = bucle, Esc = quitar isla
         document.addEventListener('keydown', (e) => {
             if (e.target.closest('#editor, input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
             if (e.code === 'Space') { e.preventDefault(); $('btn-play').click(); }
@@ -714,7 +864,6 @@
         // 7. MÁSTIL INTERACTIVO DE 6 CUERDAS Y 19 TRASTES
         // =========================================================================
         const TOTAL_FRETS = 19; // Trastes 0 (al aire) hasta 19
-        // Cuerdas de arriba (1 = Mi agudo) hacia abajo (6 = Mi grave)
         const STRINGS = [
             { num: 1, name: 'E4', label: '1ª (Mi)', midiBase: 64, height: 1.5, color: '#e2e8f0' },
             { num: 2, name: 'B3', label: '2ª (Si)', midiBase: 59, height: 1.8, color: '#cbd5e1' },
@@ -765,7 +914,6 @@
             const charBefore = cursor.column > 0 ? lineText[cursor.column - 1] : '';
             const charAfter = cursor.column < lineText.length ? lineText[cursor.column] : '';
 
-            // Agregar espacio automático si hay texto pegado antes o después
             const prefix = (charBefore && !/[\s(\[:]/.test(charBefore)) ? ' ' : '';
             const suffix = (!charAfter || !/[\s)\]|.]/.test(charAfter)) ? ' ' : '';
 
@@ -778,7 +926,6 @@
             const hoverInfo = document.getElementById('fret-hover-info');
             grid.innerHTML = '';
 
-            // Fila de números de traste (0 a 19)
             const headerRow = document.createElement('div');
             headerRow.className = 'flex items-center mb-1 pl-16';
             for (let f = 0; f <= TOTAL_FRETS; f++) {
@@ -793,7 +940,6 @@
             }
             grid.appendChild(headerRow);
 
-            // Contenedor principal del diapasón
             const board = document.createElement('div');
             board.className = 'fretboard-wood rounded-lg border border-slate-700 overflow-hidden relative';
 
@@ -801,20 +947,17 @@
                 const row = document.createElement('div');
                 row.className = 'flex items-stretch h-6 relative';
 
-                // Etiqueta de cuerda a la izquierda
                 const label = document.createElement('div');
                 label.className = 'w-16 shrink-0 bg-slate-900 border-r border-slate-700 flex items-center justify-between px-2 text-[11px] font-medium text-slate-300';
                 label.innerHTML = `<span>${str.label}</span>`;
                 row.appendChild(label);
 
-                // Trastes 0 a 19
                 for (let f = 0; f <= TOTAL_FRETS; f++) {
                     const fretCell = document.createElement('div');
                     fretCell.className = f === 0
                         ? 'w-11 shrink-0 nut-column relative'
                         : 'flex-1 fret-cell';
 
-                    // Inlays (puntos de referencia nacarados)
                     if (SINGLE_INLAYS.includes(f) && strIdx === 2) {
                         const dot = document.createElement('div');
                         dot.className = 'inlay-dot';
@@ -832,14 +975,12 @@
                         fretCell.appendChild(dot);
                     }
 
-                    // Cuerda metálica visual
                     const wire = document.createElement('div');
                     wire.className = 'string-wire';
                     wire.style.height = `${str.height}px`;
                     wire.style.backgroundColor = str.color;
                     fretCell.appendChild(wire);
 
-                    // Zona interactiva de clic
                     const hit = document.createElement('div');
                     hit.className = 'fret-hit';
                     hit.dataset.pos = `${f}.${str.num}`;
@@ -890,7 +1031,7 @@
             editor.resize();
         };
 
-        // Divisor: ajustar el ancho del editor / visor (alphaTab re-renderiza solo al cambiar el tamaño)
+        // Divisor: ajustar el ancho del editor / visor
         (() => {
             const split = $('splitter'), left = $('editor-dropzone'), main = left.parentElement;
             let dragging = false;
