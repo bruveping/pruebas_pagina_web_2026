@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Explorador de formas SVG</title>
+<style>
+:root{--bg:#14161d;--pn:#1c1f29;--ink:#e6e8f0;--mut:#8d93a8;--ac:#5b6cff;--ln:#2c3040;--fld:#252936;color-scheme:dark}
+[data-theme=light]{--bg:#cfd3dc;--pn:#f6f7fa;--ink:#1b1e2a;--mut:#667086;--ac:#3a49e6;--ln:#d9dce5;--fld:#e8eaf1;color-scheme:light}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;overflow:hidden}
+#panel{width:268px;flex:none;background:var(--pn);border-right:1px solid var(--ln);overflow:auto;padding:14px 14px 20px;display:flex;flex-direction:column;gap:14px;padding-top:max(14px,env(safe-area-inset-top))}
+#panel.off{display:none}
+h1{font-size:15px;margin:0;font-weight:650;letter-spacing:.01em}
+h2{font-size:12px;margin:0 0 6px;color:var(--mut);font-weight:600}
+p{margin:2px 0 0;color:var(--mut)}
+section{display:flex;flex-direction:column;gap:7px;padding-top:12px;border-top:1px solid var(--ln)}
+label{display:flex;flex-wrap:wrap;align-items:center;gap:6px;justify-content:space-between}
+label>input[type=range]{flex:1 0 100%}
+label.ck{justify-content:flex-start;cursor:pointer}
+output{color:var(--mut);font-variant-numeric:tabular-nums}
+input[type=range]{accent-color:var(--ac);width:100%;margin:0;height:20px}
+input[type=color]{width:38px;height:26px;border:1px solid var(--ln);background:var(--fld);padding:2px;border-radius:5px}
+select,button{font:inherit;color:var(--ink);background:var(--fld);border:1px solid var(--ln);border-radius:6px;padding:7px 9px;width:100%}
+button{cursor:pointer;text-align:center}
+button:hover{border-color:var(--ac)}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+button[aria-pressed=true]{background:var(--ac);border-color:var(--ac);color:#fff}
+button.arm{background:#c0392b;border-color:#c0392b;color:#fff}
+#meter{height:6px;border-radius:3px;background:var(--fld);overflow:hidden}
+#meter i{display:block;height:100%;width:0;background:var(--ac)}
+.seg3{grid-template-columns:1fr 1fr 1fr}
+button:disabled{opacity:.4;cursor:not-allowed}
+#bgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+#bgrid:empty{display:none}
+#bgrid button{padding:5px;aspect-ratio:1}
+#bgrid svg{width:100%;height:100%;display:block;color:var(--ink)}
+#bgrid button[aria-pressed=true] svg{color:#fff}
+small{color:var(--mut)}
+main{flex:1;min-width:0;position:relative;padding:12px}
+#tog{position:absolute;left:20px;top:20px;width:auto;z-index:2;padding:5px 10px;opacity:.85}
+svg#c{width:100%;height:100%;display:block;touch-action:none;cursor:crosshair;user-select:none;-webkit-user-select:none}
+#guides{pointer-events:none}
+#guides line{stroke:#5b6cff;stroke-width:1.2;stroke-dasharray:6 8;opacity:.45}
+@media(max-width:720px){body{flex-direction:column-reverse}#panel{width:100%;height:44vh;border-right:0;border-top:1px solid var(--ln)}}
+</style>
+</head>
+<body>
+<aside id="panel">
+  <div><h1>Explorador de formas</h1><p>Boceto crudo, sin deshacer: cada gesto es definitivo. Solo puedes limpiar el lienzo.</p></div>
+
+  <section><h2>Herramienta</h2>
+    <div class="seg seg3"><button data-tool="draw" aria-pressed="true">Trazo</button><button data-tool="stamp" aria-pressed="false">Sello</button><button data-tool="brush" aria-pressed="false" disabled>Pincel</button></div>
+    <button id="scatter">Lanzar siluetas al azar</button>
+  </section>
+
+  <section><h2>Pinceles personalizados</h2>
+    <div id="bgrid"></div>
+    <small id="bmsg">Buscando la carpeta «pinceles»…</small>
+    <div class="seg"><button id="bdir">Cargar carpeta…</button><button id="bfile">Añadir SVG…</button></div>
+    <input type="file" id="fdir" webkitdirectory multiple hidden>
+    <input type="file" id="ffil" accept=".svg,image/svg+xml,.json" multiple hidden>
+  </section>
+
+  <section><h2>Simetría</h2>
+    <select id="mirror" aria-label="Modo de simetría">
+      <option value="n">Sin simetría</option><option value="v">Espejo vertical</option><option value="h">Espejo horizontal</option>
+      <option value="q">Cuatro cuadrantes</option><option value="r">Radial</option><option value="k">Radial con espejo</option>
+    </select>
+    <label>Segmentos radiales <output></output><input type="range" id="nrad" min="2" max="16" value="6"></label>
+  </section>
+
+  <section><h2>Forma</h2>
+    <label>Tamaño base <output></output><input type="range" id="size" min="2" max="120" value="18"></label>
+    <label>Opacidad <output></output><input type="range" id="op" min="10" max="100" value="90"></label>
+    <label>Color <input type="color" id="color" value="#2330a8"></label>
+    <label class="ck"><input type="checkbox" id="rcol"> Color aleatorio por forma</label>
+    <label class="ck"><input type="checkbox" id="outline"> Solo contorno</label>
+    <label class="ck"><input type="checkbox" id="smooth" checked> Bordes suavizados</label>
+    <label>Siluetas del sello <select id="kind"><option value="org">Orgánicas</option><option value="poly">Polígonos</option><option value="mix">Mezcla</option></select></label>
+  </section>
+
+  <section><h2>Distorsión</h2>
+    <label>Ruido / jitter <output></output><input type="range" id="jit" min="0" max="40" value="0"></label>
+    <label class="ck"><input type="checkbox" id="frag"> Trazo fragmentado</label>
+    <div class="seg"><button id="distort">Deformar todo</button><button id="fragall">Fragmentar todo</button></div>
+  </section>
+
+  <section><h2>Modulación</h2>
+    <label>La velocidad afecta a
+      <select id="spd"><option value="none">Nada</option><option value="thin" selected>Grosor (rápido = fino)</option><option value="thick">Grosor (rápido = grueso)</option><option value="scatter">Dispersión</option></select>
+    </label>
+    <label class="ck"><input type="checkbox" id="micsw"> Micrófono (opcional)</label>
+    <label>El sonido afecta a <select id="micmode"><option value="both">Tamaño y distorsión</option><option value="size">Solo tamaño</option><option value="dist">Solo distorsión</option></select></label>
+    <label>Sensibilidad <output></output><input type="range" id="gain" min="1" max="30" value="10"></label>
+    <div id="meter"><i></i></div><small id="micmsg">Micrófono apagado.</small>
+  </section>
+
+  <section><h2>Lienzo</h2>
+    <label>Fondo <input type="color" id="bgc" value="#e9ecf2"></label>
+    <label class="ck"><input type="checkbox" id="bgx" checked> Incluir fondo al exportar</label>
+    <button id="export">Exportar SVG</button>
+    <button id="clear">Limpiar lienzo</button>
+    <small id="count">0 formas</small>
+    <button id="theme">Cambiar tema del panel</button>
+  </section>
+</aside>
+
+<main>
+  <button id="tog" aria-label="Mostrar u ocultar panel">☰</button>
+  <svg id="c" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid meet">
+    <defs><clipPath id="pg"><rect width="1600" height="1000"/></clipPath></defs>
+    <rect id="bg" width="1600" height="1000" fill="#e9ecf2"/>
+    <g id="layer" clip-path="url(#pg)"></g>
+    <g id="guides"></g>
+  </svg>
+</main>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s), NS = 'http://www.w3.org/2000/svg';
+const svg = $('#c'), layer = $('#layer'), guides = $('#guides');
+const W = 1600, H = 1000, CX = W / 2, CY = H / 2;
+const val = id => $('#' + id).value, num = id => +$('#' + id).value, chk = id => $('#' + id).checked;
+const R = (a, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
+const rs = () => Math.random() * 2 - 1;
+const clamp = (x, a = 0, b = 1) => Math.max(a, Math.min(b, x));
+let tool = 'draw', cur = null;
+const shapes = [];
+
+/* ---------- Valores de los deslizadores ---------- */
+document.querySelectorAll('input[type=range]').forEach(i => {
+  const o = i.parentNode.querySelector('output'), u = () => o.textContent = i.value;
+  i.addEventListener('input', u); u();
+});
+
+/* ---------- Color ---------- */
+const hex = (h, s, l) => { s /= 100; l /= 100; const a = s * Math.min(l, 1 - l),
+  f = n => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, '0'); };
+  return '#' + f(0) + f(8) + f(4); };
+const color = () => chk('rcol') ? hex(R(360), R(45, 90), R(32, 68)) : val('color');
+
+/* ---------- Geometría de las formas ---------- */
+const f1 = n => n.toFixed(1);
+function dOf(p, smooth) {
+  if (p.length < 2) return '';
+  if (!smooth) return 'M' + p.map(q => f1(q[0]) + ' ' + f1(q[1])).join('L') + 'Z';
+  const m = (a, b) => f1((a[0] + b[0]) / 2) + ' ' + f1((a[1] + b[1]) / 2), n = p.length;
+  let d = 'M' + m(p[n - 1], p[0]);
+  for (let i = 0; i < n; i++) d += 'Q' + f1(p[i][0]) + ' ' + f1(p[i][1]) + ' ' + m(p[i], p[(i + 1) % n]);
+  return d + 'Z';
+}
+function add(el, pts, smooth) {
+  layer.appendChild(el);
+  const s = { el, pts, smooth };
+  shapes.push(s); draw(s); count();
+  return s;
+}
+const draw = s => { if (s.pts) s.el.setAttribute('d', dOf(s.pts, s.smooth)); };
+function mk(pts, smooth, col) {
+  const el = document.createElementNS(NS, 'path'), op = num('op') / 100;
+  if (chk('outline')) { el.setAttribute('fill', 'none'); el.setAttribute('stroke', col); el.setAttribute('stroke-width', 2.5); el.setAttribute('stroke-linejoin', 'round'); }
+  else el.setAttribute('fill', col);
+  if (op < 1) el.setAttribute('opacity', op);
+  return add(el, pts, smooth);
+}
+const count = () => $('#count').textContent = shapes.length + (shapes.length === 1 ? ' forma' : ' formas');
+
+/* Silueta de un trazo con grosor variable: contorno izquierdo + derecho */
+function poly(S, taper) {
+  const n = S.length;
+  if (n === 1) return Array.from({ length: 8 }, (_, i) => [S[0].x + Math.cos(i * Math.PI / 4) * S[0].w / 2, S[0].y + Math.sin(i * Math.PI / 4) * S[0].w / 2]);
+  const L = [], Rr = [];
+  S.forEach((s, i) => {
+    const p = S[Math.max(0, i - 1)], q = S[Math.min(n - 1, i + 1)];
+    let dx = q.x - p.x, dy = q.y - p.y; const l = Math.hypot(dx, dy) || 1; dx /= l; dy /= l;
+    const k = taper ? Math.min(1, .2 + i * .3) * Math.min(1, .2 + (n - 1 - i) * .3) : 1, h = s.w * k / 2;
+    L.push([s.x - dy * h + s.a[0], s.y + dx * h + s.a[1]]);
+    Rr.push([s.x + dy * h + s.b[0], s.y - dx * h + s.b[1]]);
+  });
+  return L.concat(Rr.reverse());
+}
+
+/* Mancha orgánica o polígono irregular */
+function blob(cx, cy, r, j) {
+  const k = val('kind'), pg = k === 'poly' || (k === 'mix' && Math.random() < .5);
+  const n = pg ? Math.floor(R(3, 8)) : Math.floor(R(5, 10)), a0 = R(6.283);
+  const pts = Array.from({ length: n }, (_, i) => {
+    const a = a0 + (i + rs() * .3) * 6.283 / n, rr = r * R(.5, 1.25);
+    return [cx + Math.cos(a) * rr + rs() * j, cy + Math.sin(a) * rr + rs() * j];
+  });
+  return { pts, smooth: !pg };
+}
+
+/* ---------- Simetría ---------- */
+const rot = a => { const c = Math.cos(a), s = Math.sin(a); return ([x, y]) => { x -= CX; y -= CY; return [CX + x * c - y * s, CY + x * s + y * c]; }; };
+function transforms() {
+  const m = val('mirror'), n = num('nrad'), T = [p => p];
+  if (m === 'v') T.push(([x, y]) => [W - x, y]);
+  if (m === 'h') T.push(([x, y]) => [x, H - y]);
+  if (m === 'q') T.push(([x, y]) => [W - x, y], ([x, y]) => [x, H - y], ([x, y]) => [W - x, H - y]);
+  if (m === 'r' || m === 'k') {
+    T.length = 0;
+    for (let k = 0; k < n; k++) { const f = rot(2 * Math.PI * k / n); T.push(f); if (m === 'k') T.push(p => f([W - p[0], p[1]])); }
+  }
+  return T;
+}
+function drawGuides() {
+  const m = val('mirror'), n = num('nrad'); let h = '';
+  const ln = (x1, y1, x2, y2) => `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
+  if (m === 'v' || m === 'q') h += ln(CX, 0, CX, H);
+  if (m === 'h' || m === 'q') h += ln(0, CY, W, CY);
+  if (m === 'r' || m === 'k') {
+    const rays = m === 'k' ? 2 * n : n, st = m === 'k' ? Math.PI / n : 2 * Math.PI / n;
+    for (let k = 0; k < rays; k++) h += ln(CX, CY, f1(CX + Math.cos(k * st) * 1300), f1(CY + Math.sin(k * st) * 1300));
+  }
+  guides.innerHTML = h;
+}
+$('#mirror').addEventListener('change', drawGuides);
+$('#nrad').addEventListener('input', drawGuides);
+
+/* ---------- Modulación: velocidad y micrófono ---------- */
+let micOn = false, mic = 0, ac, an, stream, buf, raf;
+function mods(sN) {
+  const b = num('size'), sp = val('spd'), mt = val('micmode');
+  let w = 1, j = num('jit');
+  if (sp === 'thin') w *= 1 - .8 * sN;
+  if (sp === 'thick') w *= .3 + 1.7 * sN;
+  if (sp === 'scatter') j += sN * b * .9;
+  if (micOn) { if (mt !== 'dist') w *= 1 + mic * 3; if (mt !== 'size') j += mic * b * .9; }
+  return { w: Math.max(1, b * w), j };
+}
+function micLoop() {
+  an.getByteTimeDomainData(buf);
+  let s = 0; for (const v of buf) { const x = (v - 128) / 128; s += x * x; }
+  mic += (clamp(Math.sqrt(s / buf.length) * num('gain')) - mic) * .4;
+  $('#meter i').style.width = (mic * 100) + '%';
+  raf = requestAnimationFrame(micLoop);
+}
+async function micStart() {
+  const msg = $('#micmsg');
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { msg.textContent = 'Este navegador o contexto no permite usar el micrófono (puede requerir HTTPS).'; return false; }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.resume) await ac.resume();
+    an = ac.createAnalyser(); an.fftSize = 512; buf = new Uint8Array(an.fftSize);
+    ac.createMediaStreamSource(stream).connect(an);
+    micOn = true; micLoop(); msg.textContent = 'Micrófono activo: prueba a hablar o aplaudir.';
+    return true;
+  } catch (e) {
+    msg.textContent = e.name === 'NotAllowedError' ? 'Permiso denegado. Habilítalo en los ajustes del sitio y vuelve a activarlo.'
+      : e.name === 'NotFoundError' ? 'No se encontró ningún micrófono.' : 'No se pudo activar el micrófono: ' + e.message;
+    return false;
+  }
+}
+function micStop(txt) {
+  micOn = false; cancelAnimationFrame(raf); mic = 0;
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  if (ac) ac.close().catch(() => {});
+  stream = ac = an = null; $('#meter i').style.width = '0';
+  $('#micmsg').textContent = txt || 'Micrófono apagado.';
+}
+$('#micsw').addEventListener('change', async e => {
+  if (e.target.checked) { e.target.disabled = true; const ok = await micStart(); e.target.disabled = false; if (!ok) { e.target.checked = false; micStop($('#micmsg').textContent); } }
+  else micStop();
+});
+
+/* ---------- Puntero ---------- */
+function pt(e) {
+  const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
+  const q = p.matrixTransform(svg.getScreenCTM().inverse()); return [q.x, q.y];
+}
+function stamp(x, y, m, c) {
+  const b = blob(x, y, m.w * 1.5, m.j), col = c.col || color();
+  c.T.forEach(T => mk(b.pts.map(T), b.smooth, col));
+}
+function step(e, first) {
+  const [x, y] = pt(e), c = cur;
+  const d = first ? 0 : Math.hypot(x - c.last[0], y - c.last[1]);
+  const dt = Math.max(1, e.timeStamp - c.t);
+  if (!first) {
+    if (d < 2.5) return; c.v += (d * c.sc / dt - c.v) * .35;
+    const a = Math.atan2(y - c.last[1], x - c.last[0]); c.dx = c.dx * .55 + Math.cos(a) * .45; c.dy = c.dy * .55 + Math.sin(a) * .45;
+  }
+  const m = mods(Math.min(1, c.v / 2));
+  c.last = [x, y]; c.t = e.timeStamp;
+  if (c.tool === 'brush') {
+    c.acc += d;
+    if (first || c.acc >= Math.max(2, c.br.cfg.spacing * m.w * 3 * c.br.cfg.scale)) { c.acc = 0; place(x, y, m, c, Math.atan2(c.dy, c.dx)); }
+    return;
+  }
+  if (c.tool === 'stamp') {
+    c.acc += d;
+    if (first || c.acc >= Math.max(8, m.w * 1.1)) { c.acc = 0; stamp(x, y, m, { T: c.T, col: chk('rcol') ? null : c.col }); }
+    return;
+  }
+  const jj = () => [rs() * m.j, rs() * m.j], s = { x, y, w: m.w, a: jj(), b: jj() };
+  if (chk('frag')) {
+    if (c.prev) { const p = poly([c.prev, s], false); c.T.forEach(T => mk(p.map(T), false, c.col)); }
+    else if (first) { const p = poly([s], false); c.T.forEach(T => mk(p.map(T), false, c.col)); }
+  } else {
+    c.S.push(s); const p = poly(c.S, true);
+    c.live.forEach((sh, i) => { sh.pts = p.map(c.T[i]); draw(sh); });
+  }
+  c.prev = s;
+}
+svg.addEventListener('pointerdown', e => {
+  if (e.button > 0 || cur) return;
+  const [x, y] = pt(e); if (x < 0 || y < 0 || x > W || y > H) return;
+  svg.setPointerCapture(e.pointerId);
+  const T = transforms();
+  cur = { T, S: [], last: [x, y], t: e.timeStamp, v: 0, acc: 0, col: color(), sc: svg.getScreenCTM().a, prev: null, live: null, id: e.pointerId, tool: eff(), br: curBrush, dx: 1, dy: 0 };
+  if (cur.tool === 'draw' && !chk('frag')) cur.live = T.map(() => mk([], chk('smooth'), cur.col));
+  step(e, true);
+});
+svg.addEventListener('pointermove', e => {
+  if (!cur || e.pointerId !== cur.id) return;
+  (e.getCoalescedEvents ? e.getCoalescedEvents() : [e]).forEach(ev => step(ev, false));
+});
+const end = e => { if (cur && e.pointerId === cur.id) cur = null; };
+svg.addEventListener('pointerup', end);
+svg.addEventListener('pointercancel', end);
+
+/* ---------- Acciones ---------- */
+function setTool(t) { tool = t; document.querySelectorAll('[data-tool]').forEach(o => o.setAttribute('aria-pressed', o.dataset.tool === t)); }
+document.querySelectorAll('[data-tool]').forEach(b => b.addEventListener('click', () => setTool(b.dataset.tool)));
+$('#scatter').addEventListener('click', () => {
+  const T = transforms(), m = mods(0);
+  for (let c = Math.floor(R(1, 4)); c > 0; c--) {
+    const cx = R(150, W - 150), cy = R(120, H - 120), sp = R(80, 260), base = chk('rcol') ? null : color();
+    for (let i = Math.floor(R(5, 14)); i > 0; i--) {
+      const b = blob(cx + (rs() + rs()) * sp, cy + (rs() + rs()) * sp * .7, m.w * R(.8, 4), m.j), col = base || color();
+      T.forEach(t => mk(b.pts.map(t), b.smooth, col));
+    }
+  }
+});
+$('#distort').addEventListener('click', () => {
+  const a = Math.max(3, num('jit')) * 1.5;
+  shapes.forEach(s => { if (!s.pts) return; s.pts = s.pts.map(p => [p[0] + rs() * a, p[1] + rs() * a]); draw(s); });
+});
+$('#fragall').addEventListener('click', () => {
+  const a = Math.max(6, num('jit')) * 2, old = shapes.splice(0);
+  old.forEach(s => {
+    const p = s.pts;
+    if (!p || p.length < 3) { shapes.push(s); return; }
+    for (let i = 0; i < p.length - 2; i += 2) {
+      const dx = rs() * a, dy = rs() * a;
+      add(s.el.cloneNode(false), [p[i], p[i + 1], p[i + 2]].map(q => [q[0] + dx, q[1] + dy]), false);
+    }
+    s.el.remove();
+  });
+  count();
+});
+$('#bgc').addEventListener('input', e => $('#bg').setAttribute('fill', e.target.value));
+
+let armed = 0;
+$('#clear').addEventListener('click', function () {
+  if (!armed) {
+    this.textContent = '¿Seguro? Pulsa de nuevo'; this.classList.add('arm');
+    armed = setTimeout(() => { armed = 0; this.textContent = 'Limpiar lienzo'; this.classList.remove('arm'); }, 2500);
+    return;
+  }
+  clearTimeout(armed); armed = 0; this.textContent = 'Limpiar lienzo'; this.classList.remove('arm');
+  shapes.length = 0; layer.replaceChildren(); count();
+});
+
+$('#export').addEventListener('click', () => {
+  const cl = svg.cloneNode(true);
+  cl.querySelector('#guides').remove();
+  if (!chk('bgx')) cl.querySelector('#bg').remove();
+  ['id', 'style', 'class'].forEach(a => cl.removeAttribute(a));
+  cl.setAttribute('width', W); cl.setAttribute('height', H);
+  const out = '<?xml version="1.0" encoding="UTF-8"?>\n' + new XMLSerializer().serializeToString(cl);
+  const a = document.createElement('a'), url = URL.createObjectURL(new Blob([out], { type: 'image/svg+xml' }));
+  a.href = url; a.download = 'siluetas-' + new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-') + '.svg';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+/* ---------- Pinceles personalizados (carpeta «pinceles») ---------- */
+const brushes = []; let curBrush = null;
+const eff = () => tool === 'brush' ? (curBrush ? 'brush' : 'draw') : tool;
+const nz = (v, d, a, b) => { v = parseFloat(v); return Number.isFinite(v) ? clamp(v, a, b) : d; };
+const KEYS = ['name', 'scale', 'spacing', 'rotation', 'angle', 'angleJitter', 'sizeJitter', 'scatter', 'color', 'opacity', 'flip'];
+const fromAttrs = r => { const o = {}; KEYS.forEach(k => { const v = r.getAttribute('data-' + k.replace(/[A-Z]/g, m => '-' + m.toLowerCase())); if (v !== null) o[k] = v; }); return o; };
+const normCfg = k => ({
+  name: String(k.name || ''), scale: nz(k.scale, 1, .1, 10), spacing: nz(k.spacing, .6, .05, 5),
+  rotation: ['path', 'random', 'fixed'].includes(k.rotation) ? k.rotation : 'path', angle: nz(k.angle, 0, -360, 360),
+  angleJitter: nz(k.angleJitter, 0, 0, 180), sizeJitter: nz(k.sizeJitter, 0, 0, 1), scatter: nz(k.scatter, 0, 0, 2),
+  color: k.color === 'keep' ? 'keep' : 'tint', opacity: nz(k.opacity, 1, .05, 1), flip: k.flip === true || k.flip === 'true'
+});
+/* Prioridad de la configuración: valores por defecto < "defaults" del manifest < data-* del SVG < entrada del manifest */
+function parseBrush(text, file, defs, entry) {
+  if (text.length > 400000) return null;
+  const doc = new DOMParser().parseFromString(text, 'image/svg+xml'), r = doc.documentElement;
+  if (r.localName !== 'svg' || doc.getElementsByTagName('parsererror').length) return null;
+  r.querySelectorAll('script,style,foreignObject,image,iframe').forEach(n => n.remove());
+  const cfg = normCfg({ ...defs, ...fromAttrs(r), ...entry });
+  r.querySelectorAll('*').forEach(n => {
+    [...n.attributes].forEach(a => { const nm = a.name.toLowerCase();
+      if (nm.startsWith('on') || ((nm === 'href' || nm === 'xlink:href') && !a.value.startsWith('#'))) n.removeAttribute(a.name); });
+    if (cfg.color === 'tint') {
+      n.removeAttribute('style');
+      if (n.hasAttribute('fill') && n.getAttribute('fill') !== 'none') n.removeAttribute('fill');
+      if (n.hasAttribute('stroke') && n.getAttribute('stroke') !== 'none') n.setAttribute('stroke', 'currentColor');
+    }
+  });
+  let vb = (r.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number);
+  if (vb.length !== 4 || vb.some(v => !Number.isFinite(v)) || vb[2] <= 0 || vb[3] <= 0)
+    vb = [0, 0, parseFloat(r.getAttribute('width')) || 100, parseFloat(r.getAttribute('height')) || 100];
+  const nodes = [...r.children].map(n => document.importNode(n, true));
+  if (!nodes.length) return null;
+  return { name: cfg.name || file.replace(/\.svg$/i, ''), cfg, vb, nodes, cx: vb[0] + vb[2] / 2, cy: vb[1] + vb[3] / 2, dim: Math.max(vb[2], vb[3]) };
+}
+function place(x, y, m, c, ang) {
+  const b = c.br, k = b.cfg, dia = m.w * 3 * k.scale, sc = dia / b.dim * (1 + rs() * k.sizeJitter);
+  const th = (k.rotation === 'path' ? ang * 180 / Math.PI + k.angle : k.rotation === 'random' ? R(360) : k.angle) + rs() * k.angleJitter;
+  const fx = k.flip && Math.random() < .5 ? -1 : 1, sp = m.j + k.scatter * dia;
+  const px = x + rs() * sp, py = y + rs() * sp, col = chk('rcol') ? color() : c.col, op = k.opacity * num('op') / 100, q = n => n.toFixed(3);
+  c.T.forEach(T => {
+    const p = T([px, py]), a = T([px + 1, py]), d = T([px, py + 1]), g = document.createElementNS(NS, 'g');
+    g.setAttribute('transform', `matrix(${q(a[0] - p[0])} ${q(a[1] - p[1])} ${q(d[0] - p[0])} ${q(d[1] - p[1])} ${q(p[0])} ${q(p[1])}) rotate(${q(th)}) scale(${q(fx * sc)} ${q(sc)}) translate(${q(-b.cx)} ${q(-b.cy)})`);
+    if (k.color === 'tint') { g.setAttribute('fill', col); g.setAttribute('color', col); }
+    if (op < 1) g.setAttribute('opacity', q(op));
+    b.nodes.forEach(n => g.appendChild(n.cloneNode(true)));
+    add(g, null, false);
+  });
+}
+function renderBrushes() {
+  const g = $('#bgrid'); g.replaceChildren();
+  brushes.forEach(b => {
+    const bt = document.createElement('button'), s = document.createElementNS(NS, 'svg');
+    bt.title = b.name; bt.setAttribute('aria-label', 'Pincel ' + b.name);
+    s.setAttribute('viewBox', b.vb.join(' ')); if (b.cfg.color === 'tint') s.style.fill = 'currentColor';
+    b.nodes.forEach(n => s.appendChild(n.cloneNode(true)));
+    bt.appendChild(s); bt.setAttribute('aria-pressed', b === curBrush);
+    bt.addEventListener('click', () => { curBrush = b; setTool('brush'); renderBrushes(); });
+    g.appendChild(bt);
+  });
+  $('[data-tool=brush]').disabled = !brushes.length;
+}
+function setBrushes(list, how) {
+  const msg = $('#bmsg');
+  if (!list.length) {
+    msg.textContent = brushes.length ? 'No se encontraron pinceles SVG válidos; se mantienen los actuales.'
+      : how === 'auto' ? 'No se encontró la carpeta «pinceles»: se usa el trazo normal. Puedes cargarla a mano.'
+      : 'No se encontraron pinceles SVG válidos: se usa el trazo normal.';
+    return;
+  }
+  brushes.length = 0; brushes.push(...list.slice(0, 60)); curBrush = brushes[0];
+  renderBrushes(); setTool('brush');
+  msg.textContent = brushes.length + (brushes.length === 1 ? ' pincel cargado.' : ' pinceles cargados.');
+}
+const entriesOf = j => (Array.isArray(j) ? j : (j && j.brushes) || []).map(x => typeof x === 'string' ? { file: x } : x).filter(x => x && x.file);
+async function build(entries, defs, read) {
+  const out = [];
+  for (const en of entries.slice(0, 60)) {
+    const { file, ...over } = en;
+    try { const b = parseBrush(await read(String(file)), String(file).split('/').pop(), defs, over); if (b) out.push(b); } catch (e) { /* archivo ilegible: se ignora */ }
+  }
+  return out;
+}
+/* Carga automática: solo funciona si la página se sirve por http(s). Con doble clic (file://) el navegador lo bloquea y se sigue con el pincel normal. */
+async function autoLoad() {
+  const get = async u => { const r = await fetch(u, { cache: 'no-cache' }); if (!r.ok) throw new Error(r.status); return r; };
+  const url = f => 'pinceles/' + f.split('/').map(encodeURIComponent).join('/');
+  try {
+    let entries = [], defs = {};
+    try { const j = await (await get('pinceles/manifest.json')).json(); defs = (j && j.defaults) || {}; entries = entriesOf(j); } catch (e) { /* sin manifest */ }
+    if (!entries.length) {
+      const html = await (await get('pinceles/')).text();
+      entries = [...html.matchAll(/href="([^"?#]+\.svg)"/gi)].map(m => ({ file: decodeURIComponent(m[1]).split('/').pop() }));
+    }
+    setBrushes(await build(entries, defs, async f => (await get(url(f))).text()), 'auto');
+  } catch (e) { setBrushes([], 'auto'); }
+}
+/* Carga manual: carpeta completa o archivos sueltos */
+async function fromFiles(list) {
+  const files = [...list], by = new Map(files.map(f => [f.name, f])), man = by.get('manifest.json');
+  let entries = [], defs = {};
+  if (man) { try { const j = JSON.parse(await man.text()); defs = (j && j.defaults) || {}; entries = entriesOf(j); } catch (e) { /* manifest inválido */ } }
+  if (!entries.length) entries = files.filter(f => /\.svg$/i.test(f.name)).sort((a, b) => a.name.localeCompare(b.name)).map(f => ({ file: f.name }));
+  setBrushes(await build(entries, defs, f => by.get(f.split('/').pop()).text()), 'manual');
+}
+$('#bdir').addEventListener('click', () => $('#fdir').click());
+$('#bfile').addEventListener('click', () => $('#ffil').click());
+['fdir', 'ffil'].forEach(id => $('#' + id).addEventListener('change', async e => { await fromFiles(e.target.files); e.target.value = ''; }));
+
+/* ---------- Interfaz ---------- */
+const root = document.documentElement;
+if (matchMedia('(prefers-color-scheme: light)').matches) root.dataset.theme = 'light';
+$('#theme').addEventListener('click', () => root.dataset.theme = root.dataset.theme === 'light' ? 'dark' : 'light');
+$('#tog').addEventListener('click', () => $('#panel').classList.toggle('off'));
+drawGuides(); count(); autoLoad();
+})();
+</script>
+</body>
+</html>
