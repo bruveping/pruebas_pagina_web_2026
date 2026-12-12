@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Visor Práctico de SVG</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Fuente Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden;
+            user-select: none;
+        }
+        /* Patrón de tablero de ajedrez para transparencias */
+        .bg-checkerboard {
+            background-color: #f8fafc;
+            background-image: 
+                linear-gradient(45deg, #e2e8f0 25%, transparent 25%), 
+                linear-gradient(-45deg, #e2e8f0 25%, transparent 25%), 
+                linear-gradient(45deg, transparent 75%, #e2e8f0 75%), 
+                linear-gradient(-45deg, transparent 75%, #e2e8f0 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+        }
+        .bg-checkerboard-dark {
+            background-color: #0f172a;
+            background-image: 
+                linear-gradient(45deg, #1e293b 25%, transparent 25%), 
+                linear-gradient(-45deg, #1e293b 25%, transparent 25%), 
+                linear-gradient(45deg, transparent 75%, #1e293b 75%), 
+                linear-gradient(-45deg, transparent 75%, #1e293b 75%);
+            background-size: 20px 20px;
+            background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
+        }
+        /* Estilo del área de dibujo */
+        #canvas-container {
+            cursor: grab;
+            touch-action: none;
+        }
+        #canvas-container:active {
+            cursor: grabbing;
+        }
+        /* Contenedor transformable */
+        #svg-wrapper {
+            transform-origin: 0 0;
+            will-change: transform;
+        }
+        /* Transición suave solo cuando se usan botones */
+        .smooth-transform {
+            transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+        /* Barra de desplazamiento personalizada para el código */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(0, 0, 0, 0.1);
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(100, 116, 139, 0.5);
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(100, 116, 139, 0.8);
+        }
+    </style>
+</head>
+<body class="bg-slate-900 text-slate-100 h-screen flex flex-col">
+
+    <!-- Barra Superior de Herramientas -->
+    <header class="bg-slate-800 border-b border-slate-700 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 z-20 shadow-md">
+        <!-- Logo y Archivo -->
+        <div class="flex items-center gap-3">
+            <div class="flex items-center gap-2 text-indigo-400 font-bold text-lg">
+                <i data-lucide="layers" class="w-6 h-6"></i>
+                <span class="hidden sm:inline">SVG Studio</span>
+            </div>
+            
+            <div class="h-6 w-px bg-slate-700 mx-1"></div>
+
+            <!-- Botón Abrir Archivo -->
+            <input type="file" id="file-input" accept=".svg,image/svg+xml" class="hidden">
+            <button onclick="document.getElementById('file-input').click()" class="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-500 active:bg-indigo-700 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition shadow-sm">
+                <i data-lucide="folder-open" class="w-4 h-4"></i>
+                <span>Abrir SVG</span>
+            </button>
+
+            <!-- Botón Pegar Código -->
+            <button onclick="togglePasteModal()" class="flex items-center gap-2 bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-sm font-medium transition" title="Pegar código SVG directamente">
+                <i data-lucide="clipboard-paste" class="w-4 h-4"></i>
+                <span class="hidden md:inline">Pegar Código</span>
+            </button>
+        </div>
+
+        <!-- Información del Archivo Actual -->
+        <div id="file-info" class="hidden lg:flex items-center gap-4 text-xs text-slate-400 bg-slate-900/60 px-3 py-1.5 rounded-lg border border-slate-700/50">
+            <span id="info-name" class="font-medium text-slate-200 truncate max-w-[150px]">ejemplo.svg</span>
+            <span>•</span>
+            <span id="info-dims" title="Dimensiones / ViewBox">200 × 200 px</span>
+            <span>•</span>
+            <span id="info-size">1.2 KB</span>
+        </div>
+
+        <!-- Herramientas Prácticas (Fondos, Código, Exportar) -->
+        <div class="flex items-center gap-2">
+            <!-- Selector de Fondo -->
+            <div class="flex items-center bg-slate-900 p-1 rounded-lg border border-slate-700" title="Cambiar fondo del lienzo">
+                <button onclick="setCanvasBg('checker')" id="bg-btn-checker" class="p-1.5 rounded-md bg-slate-700 text-white transition" title="Cuadrícula Clara">
+                    <i data-lucide="grid" class="w-4 h-4"></i>
+                </button>
+                <button onclick="setCanvasBg('checker-dark')" id="bg-btn-checker-dark" class="p-1.5 rounded-md text-slate-400 hover:text-white transition" title="Cuadrícula Oscura">
+                    <i data-lucide="moon" class="w-4 h-4"></i>
+                </button>
+                <button onclick="setCanvasBg('white')" id="bg-btn-white" class="p-1.5 rounded-md text-slate-400 hover:text-white transition" title="Fondo Blanco">
+                    <div class="w-4 h-4 rounded-full bg-white border border-slate-400"></div>
+                </button>
+                <button onclick="setCanvasBg('black')" id="bg-btn-black" class="p-1.5 rounded-md text-slate-400 hover:text-white transition" title="Fondo Negro">
+                    <div class="w-4 h-4 rounded-full bg-black border border-slate-600"></div>
+                </button>
+            </div>
+
+            <!-- Botón Ver Código -->
+            <button onclick="toggleCodePanel()" id="btn-code" class="flex items-center gap-1.5 bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg text-sm font-medium transition" title="Ver y copiar código fuente">
+                <i data-lucide="code-2" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">Código</span>
+            </button>
+
+            <!-- Botón Descargar PNG -->
+            <button onclick="exportToPNG()" class="flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 rounded-lg text-sm font-medium transition shadow-sm" title="Exportar imagen como PNG de alta calidad">
+                <i data-lucide="download" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">PNG</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Área Principal (Lienzo + Panel de Código) -->
+    <main class="flex-1 flex relative overflow-hidden">
+        
+        <!-- Lienzo Interactivo -->
+        <div id="canvas-container" class="flex-1 relative overflow-hidden bg-checkerboard transition-colors duration-200">
+            
+            <!-- Contenedor que recibe el Zoom y el Paneo -->
+            <div id="svg-wrapper" class="absolute top-0 left-0 flex items-center justify-center">
+                <!-- Aquí se inyecta el SVG -->
+            </div>
+
+            <!-- Overlay de Arrastrar y Soltar (Drag & Drop) -->
+            <div id="drop-overlay" class="hidden absolute inset-0 bg-indigo-950/80 backdrop-blur-sm border-4 border-dashed border-indigo-400 z-40 flex flex-col items-center justify-center text-white pointer-events-none">
+                <div class="bg-indigo-600 p-4 rounded-full mb-4 shadow-lg animate-bounce">
+                    <i data-lucide="upload-cloud" class="w-10 h-10"></i>
+                </div>
+                <h2 class="text-2xl font-bold mb-1">¡Suelta tu archivo SVG aquí!</h2>
+                <p class="text-indigo-200 text-sm">Se cargará automáticamente en el visor</p>
+            </div>
+
+            <!-- Controles Flotantes de Zoom (Abajo a la izquierda/centro) -->
+            <div class="absolute bottom-5 left-1/2 -translate-x-1/2 bg-slate-800/95 backdrop-blur-md border border-slate-700 px-3 py-1.5 rounded-2xl shadow-2xl flex items-center gap-1.5 z-20">
+                <button onclick="zoomOut()" class="p-2 hover:bg-slate-700 rounded-xl text-slate-200 transition" title="Alejar (-)">
+                    <i data-lucide="zoom-out" class="w-4 h-4"></i>
+                </button>
+                
+                <button onclick="resetZoom100()" id="zoom-level-btn" class="px-2.5 py-1 hover:bg-slate-700 rounded-lg text-xs font-mono font-semibold text-indigo-300 min-w-[60px] text-center transition" title="Clic para tamaño real (100%)">
+                    100%
+                </button>
+                
+                <button onclick="zoomIn()" class="p-2 hover:bg-slate-700 rounded-xl text-slate-200 transition" title="Acercar (+)">
+                    <i data-lucide="zoom-in" class="w-4 h-4"></i>
+                </button>
+
+                <div class="h-5 w-px bg-slate-700 mx-1"></div>
+
+                <button onclick="fitToScreen()" class="flex items-center gap-1.5 px-2.5 py-1.5 hover:bg-slate-700 rounded-xl text-xs font-medium text-slate-200 transition" title="Ajustar a la pantalla (Espacio / F)">
+                    <i data-lucide="maximize" class="w-4 h-4 text-indigo-400"></i>
+                    <span>Ajustar</span>
+                </button>
+
+                <button onclick="toggleGridOutline()" id="btn-outline" class="p-2 hover:bg-slate-700 rounded-xl text-slate-400 transition" title="Mostrar bordes de vectores (Modo Rayos X)">
+                    <i data-lucide="scan" class="w-4 h-4"></i>
+                </button>
+            </div>
+
+            <!-- Ayuda rápida en esquina -->
+            <div class="hidden sm:block absolute bottom-5 right-5 text-[11px] text-slate-500 bg-white/80 dark:bg-slate-900/80 backdrop-blur px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 pointer-events-none">
+                Rueda: Zoom • Arrastrar: Mover • Doble clic: Ajustar
+            </div>
+        </div>
+
+        <!-- Panel Lateral de Código Fuente -->
+        <aside id="code-panel" class="hidden w-full sm:w-96 bg-slate-900 border-l border-slate-700 flex flex-col z-30 shadow-2xl">
+            <div class="p-3 bg-slate-800 border-b border-slate-700 flex items-center justify-between">
+                <span class="text-xs font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-2">
+                    <i data-lucide="file-code" class="w-4 h-4 text-indigo-400"></i>
+                    Código Fuente SVG
+                </span>
+                <div class="flex items-center gap-1">
+                    <button onclick="copySvgCode()" class="flex items-center gap-1 bg-indigo-600 hover:bg-indigo-500 text-white px-2.5 py-1 rounded text-xs font-medium transition">
+                        <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                        <span>Copiar</span>
+                    </button>
+                    <button onclick="toggleCodePanel()" class="p-1 hover:bg-slate-700 rounded text-slate-400 hover:text-white">
+                        <i data-lucide="x" class="w-4 h-4"></i>
+                    </button>
+                </div>
+            </div>
+            <textarea id="svg-code-display" readonly class="flex-1 w-full bg-slate-950 text-emerald-400 font-mono text-xs p-4 resize-none focus:outline-none leading-relaxed select-all"></textarea>
+        </aside>
+
+    </main>
+
+    <!-- Modal para Pegar Código SVG -->
+    <div id="paste-modal" class="hidden fixed inset-0 bg-black/70 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+        <div class="bg-slate-800 border border-slate-700 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden">
+            <div class="p-4 border-b border-slate-700 flex items-center justify-between">
+                <h3 class="font-semibold text-white flex items-center gap-2">
+                    <i data-lucide="code" class="w-5 h-5 text-indigo-400"></i>
+                    Pegar código SVG
+                </h3>
+                <button onclick="togglePasteModal()" class="text-slate-400 hover:text-white">
+                    <i data-lucide="x" class="w-5 h-5"></i>
+                </button>
+            </div>
+            <div class="p-4">
+                <textarea id="paste-input" rows="8" placeholder='<svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">...</svg>' class="w-full bg-slate-950 border border-slate-700 rounded-xl p-3 text-xs font-mono text-slate-200 focus:outline-none focus:border-indigo-500"></textarea>
+            </div>
+            <div class="p-4 bg-slate-850 border-t border-slate-700 flex justify-end gap-2">
+                <button onclick="togglePasteModal()" class="px-4 py-2 rounded-lg text-sm text-slate-300 hover:bg-slate-700 transition">Cancelar</button>
+                <button onclick="loadFromPastedCode()" class="px-4 py-2 rounded-lg text-sm bg-indigo-600 hover:bg-indigo-500 text-white font-medium transition">Cargar SVG</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Notificación Toast (Reemplaza alert) -->
+    <div id="toast" class="fixed top-16 left-1/2 -translate-x-1/2 bg-slate-800 border border-slate-600 text-white px-4 py-2.5 rounded-xl shadow-2xl text-sm font-medium flex items-center gap-2 z-50 opacity-0 pointer-events-none transition-all duration-300 transform -translate-y-2">
+        <i id="toast-icon" data-lucide="check-circle-2" class="w-4 h-4 text-emerald-400"></i>
+        <span id="toast-msg">Mensaje</span>
+    </div>
+
+    <script>
+        // Inicializar iconos Lucide
+        lucide.createIcons();
+
+        // Estado del visor
+        let scale = 1;
+        let panX = 0;
+        let panY = 0;
+        let isDragging = false;
+        let startX = 0;
+        let startY = 0;
+        let currentSvgText = '';
+        let currentFileName = 'bienvenida.svg';
+        let isOutlineMode = false;
+
+        // Referencias al DOM
+        const canvasContainer = document.getElementById('canvas-container');
+        const svgWrapper = document.getElementById('svg-wrapper');
+        const zoomLevelBtn = document.getElementById('zoom-level-btn');
+        const fileInput = document.getElementById('file-input');
+        const dropOverlay = document.getElementById('drop-overlay');
+        const codeDisplay = document.getElementById('svg-code-display');
+
+        // SVG de ejemplo inicial para que el visor sea útil al instante
+        const defaultSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 300" width="400" height="300">
+  <defs>
+    <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1" />
+      <stop offset="100%" stop-color="#ec4899" />
+    </linearGradient>
+    <linearGradient id="grad2" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#3b82f6" />
+    </linearGradient>
+  </defs>
+  <rect x="20" y="20" width="360" height="260" rx="24" fill="#1e293b" stroke="#334155" stroke-width="2"/>
+  <circle cx="140" cy="140" r="65" fill="url(#grad1)" opacity="0.9"/>
+  <polygon points="240,75 310,205 170,205" fill="url(#grad2)" opacity="0.85"/>
+  <text x="200" y="252" font-family="sans-serif" font-size="14" font-weight="bold" fill="#94a3b8" text-anchor="middle">
+    Arrastra un archivo SVG o usa "Abrir SVG"
+  </text>
+</svg>`;
+
+        // Cargar SVG inicial al arrancar
+        window.addEventListener('DOMContentLoaded', () => {
+            loadSvgContent(defaultSvg, 'ejemplo-bienvenida.svg', new Blob([defaultSvg]).size);
+        });
+
+        // ==========================================
+        // 1. CARGA DE ARCHIVOS (Botón y Drag & Drop)
+        // ==========================================
+        fileInput.addEventListener('change', (e) => {
+            const file = e.target.files[0];
+            if (file) processFile(file);
+            fileInput.value = ''; // Permitir recargar el mismo archivo
+        });
+
+        // Eventos Drag & Drop en toda la ventana
+        let dragCounter = 0;
+        window.addEventListener('dragenter', (e) => {
+            e.preventDefault();
+            dragCounter++;
+            dropOverlay.classList.remove('hidden');
+        });
+
+        window.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            dragCounter--;
+            if (dragCounter === 0) {
+                dropOverlay.classList.add('hidden');
+            }
+        });
+
+        window.addEventListener('dragover', (e) => {
+            e.preventDefault();
+        });
+
+        window.addEventListener('drop', (e) => {
+            e.preventDefault();
+            dragCounter = 0;
+            dropOverlay.classList.add('hidden');
+            
+            const file = e.dataTransfer.files[0];
+            if (file) {
+                processFile(file);
+            }
+        });
+
+        function processFile(file) {
+            if (!file.type.includes('svg') && !file.name.toLowerCase().endsWith('.svg')) {
+                showToast('Por favor selecciona un archivo .SVG válido', 'error');
+                return;
+            }
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                loadSvgContent(event.target.result, file.name, file.size);
+                showToast(`Cargado: ${file.name}`);
+            };
+            reader.readAsText(file);
+        }
+
+        function loadSvgContent(svgText, fileName = 'grafico.svg', byteSize = 0) {
+            const parser = new DOMParser();
+            const doc = parser.parseFromString(svgText, 'image/svg+xml');
+            const svgEl = doc.querySelector('svg');
+
+            if (!svgEl || doc.querySelector('parsererror')) {
+                showToast('El código no contiene un SVG válido', 'error');
+                return;
+            }
+
+            currentSvgText = svgText;
+            currentFileName = fileName;
+
+            // Asegurar que el SVG tenga dimensiones renderizables si solo tiene viewBox
+            let width = svgEl.getAttribute('width');
+            let height = svgEl.getAttribute('height');
+            const viewBox = svgEl.getAttribute('viewBox');
+
+            let displayDims = 'Automático';
+            if (width && height) {
+                displayDims = `${parseFloat(width)} × ${parseFloat(height)} px`;
+            } else if (viewBox) {
+                const parts = viewBox.split(/[\s,]+/);
+                if (parts.length === 4) {
+                    displayDims = `ViewBox: ${parts[2]} × ${parts[3]}`;
+                    // Asignar tamaño base razonable para manipularlo bien en el lienzo
+                    if (!width) svgEl.setAttribute('width', parts[2]);
+                    if (!height) svgEl.setAttribute('height', parts[3]);
+                }
+            } else {
+                svgEl.setAttribute('width', '300');
+                svgEl.setAttribute('height', '300');
+            }
+
+            // Limpiar e inyectar
+            svgWrapper.innerHTML = '';
+            svgWrapper.appendChild(svgEl);
+
+            // Actualizar metadatos en barra superior
+            document.getElementById('info-name').textContent = fileName;
+            document.getElementById('info-dims').textContent = displayDims;
+            document.getElementById('info-size').textContent = formatBytes(byteSize || new Blob([svgText]).size);
+
+            // Actualizar código fuente
+            codeDisplay.value = svgText;
+
+            // Aplicar modo rayos X si estaba activo
+            applyOutlineMode();
+
+            // Ajustar a pantalla automáticamente tras renderizar
+            requestAnimationFrame(() => {
+                fitToScreen(false);
+            });
+        }
+
+        // ==========================================
+        // 2. ZOOM PRÁCTICO Y PANEO (Arrastrar)
+        // ==========================================
+        function updateTransform(smooth = false) {
+            if (smooth) {
+                svgWrapper.classList.add('smooth-transform');
+            } else {
+                svgWrapper.classList.remove('smooth-transform');
+            }
+            svgWrapper.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+            zoomLevelBtn.textContent = `${Math.round(scale * 100)}%`;
+        }
+
+        // Zoom con rueda del ratón hacia la posición exacta del cursor
+        canvasContainer.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            const rect = canvasContainer.getBoundingClientRect();
+            const mouseX = e.clientX - rect.left;
+            const mouseY = e.clientY - rect.top;
+
+            // Factor de zoom suave
+            const zoomFactor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+            const newScale = Math.min(Math.max(0.05, scale * zoomFactor), 50); // Límites: 5% a 5000%
+
+            // Calcular desplazamiento para mantener el punto bajo el cursor fijo
+            panX = mouseX - (mouseX - panX) * (newScale / scale);
+            panY = mouseY - (mouseY - panY) * (newScale / scale);
+            scale = newScale;
+
+            updateTransform(false);
+        }, { passive: false });
+
+        // Arrastrar con ratón (Pan)
+        canvasContainer.addEventListener('mousedown', (e) => {
+            if (e.button !== 0) return; // Solo clic izquierdo
+            isDragging = true;
+            startX = e.clientX - panX;
+            startY = e.clientY - panY;
+        });
+
+        window.addEventListener('mousemove', (e) => {
+            if (!isDragging) return;
+            panX = e.clientX - startX;
+            panY = e.clientY - startY;
+            updateTransform(false);
+        });
+
+        window.addEventListener('mouseup', () => {
+            isDragging = false;
+        });
+
+        // Soporte táctil básico (Arrastrar y Pellizcar)
+        let initialPinchDistance = null;
+        let initialScale = 1;
+
+        canvasContainer.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 1) {
+                isDragging = true;
+                startX = e.touches[0].clientX - panX;
+                startY = e.touches[0].clientY - panY;
+            } else if (e.touches.length === 2) {
+                isDragging = false;
+                initialPinchDistance = getPinchDistance(e.touches);
+                initialScale = scale;
+            }
+        });
+
+        canvasContainer.addEventListener('touchmove', (e) => {
+            e.preventDefault();
+            if (e.touches.length === 1 && isDragging) {
+                panX = e.touches[0].clientX - startX;
+                panY = e.touches[0].clientY - startY;
+                updateTransform(false);
+            } else if (e.touches.length === 2 && initialPinchDistance) {
+                const currentDistance = getPinchDistance(e.touches);
+                const newScale = Math.min(Math.max(0.05, initialScale * (currentDistance / initialPinchDistance)), 50);
+                
+                const rect = canvasContainer.getBoundingClientRect();
+                const centerX = ((e.touches[0].clientX + e.touches[1].clientX) / 2) - rect.left;
+                const centerY = ((e.touches[0].clientY + e.touches[1].clientY) / 2) - rect.top;
+
+                panX = centerX - (centerX - panX) * (newScale / scale);
+                panY = centerY - (centerY - panY) * (newScale / scale);
+                scale = newScale;
+                updateTransform(false);
+            }
+        }, { passive: false });
+
+        canvasContainer.addEventListener('touchend', () => {
+            isDragging = false;
+            initialPinchDistance = null;
+        });
+
+        function getPinchDistance(touches) {
+            return Math.hypot(
+                touches[0].clientX - touches[1].clientX,
+                touches[0].clientY - touches[1].clientY
+            );
+        }
+
+        // Doble clic para ajustar a pantalla
+        canvasContainer.addEventListener('dblclick', () => fitToScreen(true));
+
+        // Botones de Zoom
+        function zoomIn() {
+            zoomAtCenter(1.3);
+        }
+
+        function zoomOut() {
+            zoomAtCenter(1 / 1.3);
+        }
+
+        function zoomAtCenter(factor) {
+            const rect = canvasContainer.getBoundingClientRect();
+            const centerX = rect.width / 2;
+            const centerY = rect.height / 2;
+            const newScale = Math.min(Math.max(0.05, scale * factor), 50);
+
+            panX = centerX - (centerX - panX) * (newScale / scale);
+            panY = centerY - (centerY - panY) * (newScale / scale);
+            scale = newScale;
+            updateTransform(true);
+        }
+
+        function resetZoom100() {
+            const svgEl = svgWrapper.querySelector('svg');
+            if (!svgEl) return;
+            const rect = canvasContainer.getBoundingClientRect();
+            const svgW = svgEl.getBoundingClientRect().width / scale;
+            const svgH = svgEl.getBoundingClientRect().height / scale;
+
+            scale = 1;
+            panX = (rect.width - svgW) / 2;
+            panY = (rect.height - svgH) / 2;
+            updateTransform(true);
+        }
+
+        function fitToScreen(smooth = true) {
+            const svgEl = svgWrapper.querySelector('svg');
+            if (!svgEl) return;
+
+            const containerRect = canvasContainer.getBoundingClientRect();
+            // Obtener tamaño real sin escala actual
+            const rawWidth = svgEl.getBoundingClientRect().width / scale || 300;
+            const rawHeight = svgEl.getBoundingClientRect().height / scale || 300;
+
+            const padding = 64; // Margen cómodo alrededor
+            const availableW = Math.max(containerRect.width - padding, 50);
+            const availableH = Math.max(containerRect.height - padding, 50);
+
+            scale = Math.min(availableW / rawWidth, availableH / rawHeight);
+            // Evitar que iconos diminutos se amplíen demasiado si no se desea, pero mantenerlos visibles
+            scale = Math.min(Math.max(scale, 0.05), 10);
+
+            panX = (containerRect.width - rawWidth * scale) / 2;
+            panY = (containerRect.height - rawHeight * scale) / 2;
+
+            updateTransform(smooth);
+        }
+
+        // Atajos de teclado prácticos
+        window.addEventListener('keydown', (e) => {
+            if (e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT') return;
+            if (e.key === '+' || e.key === '=') zoomIn();
+            if (e.key === '-') zoomOut();
+            if (e.key === '0') resetZoom100();
+            if (e.key.toLowerCase() === 'f') fitToScreen(true);
+        });
+
+        // ==========================================
+        // 3. FUNCIONES PRÁCTICAS ADICIONALES
+        // ==========================================
+
+        // Cambiar fondo del lienzo
+        function setCanvasBg(type) {
+            canvasContainer.classList.remove('bg-checkerboard', 'bg-checkerboard-dark', 'bg-white', 'bg-black');
+            ['checker', 'checker-dark', 'white', 'black'].forEach(id => {
+                const btn = document.getElementById(`bg-btn-${id}`);
+                btn.classList.remove('bg-slate-700', 'text-white');
+                btn.classList.add('text-slate-400');
+            });
+
+            const activeBtn = document.getElementById(`bg-btn-${type}`);
+            activeBtn.classList.add('bg-slate-700', 'text-white');
+            activeBtn.classList.remove('text-slate-400');
+
+            if (type === 'checker') canvasContainer.classList.add('bg-checkerboard');
+            if (type === 'checker-dark') canvasContainer.classList.add('bg-checkerboard-dark');
+            if (type === 'white') canvasContainer.classList.add('bg-white');
+            if (type === 'black') canvasContainer.classList.add('bg-black');
+        }
+
+        // Modo Rayos X (Ver estructura de vectores)
+        function toggleGridOutline() {
+            isOutlineMode = !isOutlineMode;
+            const btn = document.getElementById('btn-outline');
+            if (isOutlineMode) {
+                btn.classList.add('bg-indigo-600', 'text-white');
+                btn.classList.remove('text-slate-400');
+                showToast('Modo estructura de vectores activado');
+            } else {
+                btn.classList.remove('bg-indigo-600', 'text-white');
+                btn.classList.add('text-slate-400');
+            }
+            applyOutlineMode();
+        }
+
+        function applyOutlineMode() {
+            const svgEl = svgWrapper.querySelector('svg');
+            if (!svgEl) return;
+            const elements = svgEl.querySelectorAll('path, rect, circle, ellipse, polygon, polyline, line');
+            elements.forEach(el => {
+                if (isOutlineMode) {
+                    el.dataset.origStroke = el.getAttribute('stroke') || '';
+                    el.dataset.origStrokeWidth = el.getAttribute('stroke-width') || '';
+                    el.dataset.origFill = el.getAttribute('fill') || '';
+                    el.style.stroke = '#6366f1';
+                    el.style.strokeWidth = '1px';
+                    el.style.vectorEffect = 'non-scaling-stroke';
+                    el.style.fill = 'rgba(99, 102, 241, 0.08)';
+                } else {
+                    el.style.stroke = '';
+                    el.style.strokeWidth = '';
+                    el.style.vectorEffect = '';
+                    el.style.fill = '';
+                }
+            });
+        }
+
+        // Panel de Código Fuente
+        function toggleCodePanel() {
+            const panel = document.getElementById('code-panel');
+            const btn = document.getElementById('btn-code');
+            panel.classList.toggle('hidden');
+            btn.classList.toggle('bg-indigo-600');
+            btn.classList.toggle('text-white');
+            setTimeout(() => fitToScreen(true), 50);
+        }
+
+        function copySvgCode() {
+            codeDisplay.select();
+            document.execCommand('copy');
+            showToast('Código SVG copiado al portapapeles');
+        }
+
+        // Modal para Pegar Código
+        function togglePasteModal() {
+            const modal = document.getElementById('paste-modal');
+            modal.classList.toggle('hidden');
+            if (!modal.classList.contains('hidden')) {
+                document.getElementById('paste-input').value = '';
+                document.getElementById('paste-input').focus();
+            }
+        }
+
+        function loadFromPastedCode() {
+            const code = document.getElementById('paste-input').value.trim();
+            if (!code) {
+                showToast('Pega algún código SVG primero', 'error');
+                return;
+            }
+            loadSvgContent(code, 'codigo-pegado.svg', new Blob([code]).size);
+            togglePasteModal();
+            showToast('SVG cargado desde el código');
+        }
+
+        // Exportar a PNG de alta resolución
+        function exportToPNG() {
+            const svgEl = svgWrapper.querySelector('svg');
+            if (!svgEl) return;
+
+            // Clonar para no exportar el modo rayos X si está activo
+            const clone = svgEl.cloneNode(true);
+            clone.querySelectorAll('*').forEach(el => {
+                el.style.stroke = '';
+                el.style.strokeWidth = '';
+                el.style.vectorEffect = '';
+                el.style.fill = '';
+            });
+
+            const serializer = new XMLSerializer();
+            let source = serializer.serializeToString(clone);
+            if (!source.match(/^<svg[^>]+xmlns="http\:\/\/www\.w3\.org\/2000\/svg"/)) {
+                source = source.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
+            }
+
+            const img = new Image();
+            const svgBlob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
+            const url = URL.createObjectURL(svgBlob);
+
+            img.onload = () => {
+                const exportScale = 2; // Exportar a 2x para máxima nitidez
+                const w = (parseFloat(svgEl.getAttribute('width')) || img.width || 400) * exportScale;
+                const h = (parseFloat(svgEl.getAttribute('height')) || img.height || 400) * exportScale;
+
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(img, 0, 0, w, h);
+
+                const pngUrl = canvas.toDataURL('image/png');
+                const downloadLink = document.createElement('a');
+                downloadLink.href = pngUrl;
+                downloadLink.download = currentFileName.replace(/\.svg$/i, '') + '.png';
+                document.body.appendChild(downloadLink);
+                downloadLink.click();
+                document.body.removeChild(downloadLink);
+                URL.revokeObjectURL(url);
+                showToast('Imagen PNG descargada (2x HD)');
+            };
+            img.src = url;
+        }
+
+        // Utilidades
+        function formatBytes(bytes) {
+            if (bytes === 0) return '0 B';
+            const k = 1024;
+            const sizes = ['B', 'KB', 'MB'];
+            const i = Math.floor(Math.log(bytes) / Math.log(k));
+            return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+        }
+
+        let toastTimeout;
+        function showToast(message, type = 'success') {
+            const toast = document.getElementById('toast');
+            const msgEl = document.getElementById('toast-msg');
+            const iconEl = document.getElementById('toast-icon');
+
+            msgEl.textContent = message;
+            if (type === 'error') {
+                iconEl.setAttribute('data-lucide', 'alert-circle');
+                iconEl.classList.replace('text-emerald-400', 'text-rose-400');
+            } else {
+                iconEl.setAttribute('data-lucide', 'check-circle-2');
+                iconEl.classList.replace('text-rose-400', 'text-emerald-400');
+            }
+            lucide.createIcons();
+
+            toast.classList.remove('opacity-0', '-translate-y-2');
+            clearTimeout(toastTimeout);
+            toastTimeout = setTimeout(() => {
+                toast.classList.add('opacity-0', '-translate-y-2');
+            }, 2800);
+        }
+    </script>
+</body>
+</html>
