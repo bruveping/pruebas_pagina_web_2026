@@ -60,6 +60,11 @@ https://bruveping.github.io/pruebas_pagina_web_2026/markdown_to_do_list_interact
 explorador_de_formas_svg_2026_12 [explorador_de_formas_svg_2026_12](https://bruveping.github.io/pruebas_pagina_web_2026/explorador_de_formas_svg_2026_12/) <br>
 https://bruveping.github.io/pruebas_pagina_web_2026/explorador_de_formas_svg_2026_12/ 
 
+## visor_svg
+visor_svg [visor_svg](https://bruveping.github.io/pruebas_pagina_web_2026/visor_svg/) <br>
+https://bruveping.github.io/pruebas_pagina_web_2026/visor_svg/ 
+
+
 
 
 
