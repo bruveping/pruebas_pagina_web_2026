@@ -64,6 +64,11 @@ https://bruveping.github.io/pruebas_pagina_web_2026/explorador_de_formas_svg_202
 visor_svg [visor_svg](https://bruveping.github.io/pruebas_pagina_web_2026/visor_svg/) <br>
 https://bruveping.github.io/pruebas_pagina_web_2026/visor_svg/ 
 
+## explorador_de_acordes_por_intervalos
+explorador_de_acordes_por_intervalos [explorador_de_acordes_por_intervalos](https://bruveping.github.io/pruebas_pagina_web_2026/explorador_de_acordes_por_intervalos/) <br>
+https://bruveping.github.io/pruebas_pagina_web_2026/explorador_de_acordes_por_intervalos/ 
+
+
 
 
 
