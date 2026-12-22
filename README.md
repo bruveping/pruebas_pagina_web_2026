@@ -68,6 +68,12 @@ https://bruveping.github.io/pruebas_pagina_web_2026/visor_svg/
 explorador_de_acordes_por_intervalos [explorador_de_acordes_por_intervalos](https://bruveping.github.io/pruebas_pagina_web_2026/explorador_de_acordes_por_intervalos/) <br>
 https://bruveping.github.io/pruebas_pagina_web_2026/explorador_de_acordes_por_intervalos/ 
 
+## navegador_de_acordes_constructor_midi
+navegador_de_acordes_constructor_midi [navegador_de_acordes_constructor_midi](https://bruveping.github.io/pruebas_pagina_web_2026/navegador_de_acordes_constructor_midi/) <br>
+https://bruveping.github.io/pruebas_pagina_web_2026/navegador_de_acordes_constructor_midi/ 
+
+
+
 
 
 
