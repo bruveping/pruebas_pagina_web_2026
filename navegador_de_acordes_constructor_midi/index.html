@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Navegador de Acordes &amp; Constructor MIDI</title>
+  <!-- Favicon SVG inspirado en la cuadrícula cromática -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 63 63'%3E%3Crect width='63' height='63' rx='5' fill='%23090b10'/%3E%3Cg fill='%230b7c95'%3E%3Crect x='2' y='2' width='9' height='9'/%3E%3Crect x='12' y='2' width='9' height='9'/%3E%3Crect x='22' y='2' width='9' height='9'/%3E%3Crect x='32' y='2' width='9' height='9'/%3E%3Crect x='42' y='2' width='9' height='9'/%3E%3Crect x='52' y='2' width='9' height='9'/%3E%3Crect x='2' y='12' width='9' height='9'/%3E%3Crect x='12' y='12' width='9' height='9'/%3E%3C/g%3E%3Cg fill='%23dc2f3f'%3E%3Crect x='22' y='12' width='9' height='9'/%3E%3Crect x='32' y='12' width='9' height='9'/%3E%3Crect x='42' y='12' width='9' height='9'/%3E%3Crect x='52' y='12' width='9' height='9'/%3E%3Crect x='2' y='22' width='9' height='9'/%3E%3Crect x='12' y='22' width='9' height='9'/%3E%3Crect x='22' y='22' width='9' height='9'/%3E%3C/g%3E%3Cg fill='%23a16722'%3E%3Crect x='32' y='22' width='9' height='9'/%3E%3Crect x='42' y='22' width='9' height='9'/%3E%3Crect x='52' y='22' width='9' height='9'/%3E%3Crect x='2' y='32' width='9' height='9'/%3E%3Crect x='12' y='32' width='9' height='9'/%3E%3Crect x='22' y='32' width='9' height='9'/%3E%3Crect x='32' y='32' width='9' height='9'/%3E%3C/g%3E%3Cg fill='%238b468f'%3E%3Crect x='42' y='32' width='9' height='9'/%3E%3Crect x='52' y='32' width='9' height='9'/%3E%3Crect x='2' y='42' width='9' height='9'/%3E%3Crect x='12' y='42' width='9' height='9'/%3E%3Crect x='22' y='42' width='9' height='9'/%3E%3C/g%3E%3Cg fill='%23bbb722'%3E%3Crect x='32' y='42' width='9' height='9'/%3E%3Crect x='42' y='42' width='9' height='9'/%3E%3Crect x='52' y='42' width='9' height='9'/%3E%3Crect x='2' y='52' width='9' height='9'/%3E%3C/g%3E%3Cg fill='%23a5143b'%3E%3Crect x='12' y='52' width='9' height='9'/%3E%3Crect x='22' y='52' width='9' height='9'/%3E%3Crect x='32' y='52' width='9' height='9'/%3E%3Crect x='42' y='52' width='9' height='9'/%3E%3Crect x='52' y='52' width='9' height='9'/%3E%3C/g%3E%3C/svg%3E" />
   <!-- Tailwind CSS para diseño adaptativo y pulido -->
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- Tone.js para síntesis de audio de estudio (con respaldo nativo Web Audio API) -->
@@ -61,6 +63,122 @@
       grid-template-columns: repeat(auto-fill, minmax(var(--tile-w), 1fr));
       gap: var(--grid-gap);
       align-items: stretch;
+    }
+
+    /* Modo cuadrícula (mosaico cuadrado sin huecos, estilo matriz) */
+    #chordGrid.mosaic-mode {
+      display: grid;
+      gap: 0 !important;
+      justify-content: center;
+      align-content: start;
+      margin: 0 auto;
+      background: transparent;
+      max-width: 100%;
+    }
+    #chordGrid.mosaic-mode .chord-tile {
+      content-visibility: visible;
+      contain-intrinsic-size: auto;
+      aspect-ratio: 1 / 1;
+      min-height: 0 !important;
+      height: auto !important;
+      border-radius: 0;
+      border: none;
+      border-right: 1px solid #090b10;
+      border-bottom: 1px solid #090b10;
+      box-shadow: none;
+      transition: transform 0.1s ease, filter 0.1s ease, opacity 0.12s ease;
+    }
+    #chordGrid.mosaic-mode .chord-tile.mosaic-row-0 {
+      border-top: 1px solid #090b10;
+    }
+    #chordGrid.mosaic-mode .chord-tile.mosaic-col-0 {
+      border-left: 1px solid #090b10;
+    }
+    /* Costuras sutiles más marcadas entre letras distintas (los de la misma letra quedan fusionados) */
+    #chordGrid.mosaic-mode .chord-tile.seam-left {
+      box-shadow: inset 2.5px 0 0 #090b10;
+    }
+    #chordGrid.mosaic-mode .chord-tile.seam-top {
+      box-shadow: inset 0 2.5px 0 #090b10;
+    }
+    #chordGrid.mosaic-mode .chord-tile.seam-left.seam-top {
+      box-shadow: inset 2.5px 0 0 #090b10, inset 0 2.5px 0 #090b10;
+    }
+    #chordGrid.mosaic-mode .chord-tile:hover {
+      transform: scale(1.08);
+      z-index: 25;
+      outline: 2px solid #ffffff;
+      outline-offset: -1px;
+      filter: brightness(1.08);
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.68);
+    }
+    #chordGrid.mosaic-mode .chord-tile.playing-flash {
+      z-index: 30;
+      outline: 2px solid #ffffff;
+      outline-offset: -1px;
+    }
+
+    /* Ajustes LOD específicos dentro del mosaico cuadrado */
+    #chordGrid.mosaic-mode.lod-detail .chord-tile { padding: 7px 8px; }
+    #chordGrid.mosaic-mode.lod-detail .tile-title { font-size: 0.96rem; line-height: 1.08; }
+    #chordGrid.mosaic-mode.lod-detail .tile-notes { margin-top: 2px; gap: 2px; }
+    #chordGrid.mosaic-mode.lod-detail .tile-intervals { margin-top: 2px; }
+    #chordGrid.mosaic-mode.lod-detail .tile-badges { margin-top: 2px; padding-top: 2px; }
+    #chordGrid.mosaic-mode.lod-medium .chord-tile { padding: 5px 6px; justify-content: flex-start; gap: 2px; }
+    #chordGrid.mosaic-mode.lod-medium .tile-title { font-size: 0.84rem; line-height: 1.05; }
+    #chordGrid.mosaic-mode.lod-compact .chord-tile {
+      padding: 2px 3px;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+    }
+    #chordGrid.mosaic-mode.lod-compact .tile-title { font-size: 0.68rem; text-align: center; max-width: 100%; }
+    #chordGrid.mosaic-mode.lod-compact .tile-grado { font-size: 0.56rem; text-align: center; max-width: 100%; }
+    #chordGrid.mosaic-mode.lod-compact .send-btn {
+      position: absolute;
+      top: 2px;
+      right: 2px;
+      width: 16px;
+      height: 16px;
+      font-size: 8px;
+      border-radius: 3px;
+      opacity: 0;
+    }
+    #chordGrid.mosaic-mode.lod-compact .chord-tile:hover .send-btn { opacity: 1; }
+    #chordGrid.mosaic-mode.lod-micro .chord-tile { padding: 1px; }
+    #chordGrid.mosaic-mode.lod-micro .tile-title { font-size: 0.54rem; text-align: center; }
+
+    /* TINY (< 34px): bloques puros de color para comparar 100-1000+ acordes como en la matriz */
+    .lod-tiny .chord-tile {
+      padding: 0;
+      border-radius: 2px;
+      min-height: 20px;
+      height: 20px;
+      justify-content: center;
+      align-items: center;
+    }
+    .lod-tiny .tile-title,
+    .lod-tiny .tile-grado,
+    .lod-tiny .tile-notes,
+    .lod-tiny .tile-family,
+    .lod-tiny .tile-intervals,
+    .lod-tiny .tile-missing,
+    .lod-tiny .tile-badges,
+    .lod-tiny .tile-acc-chip,
+    .lod-tiny .send-btn {
+      display: none !important;
+    }
+
+    /* Resaltado ultrarrápido en CSS puro para comparar todos los acordes de una misma letra */
+    #chordGrid[data-focus-letter="C"] .chord-tile:not([data-letter="C"]),
+    #chordGrid[data-focus-letter="D"] .chord-tile:not([data-letter="D"]),
+    #chordGrid[data-focus-letter="E"] .chord-tile:not([data-letter="E"]),
+    #chordGrid[data-focus-letter="F"] .chord-tile:not([data-letter="F"]),
+    #chordGrid[data-focus-letter="G"] .chord-tile:not([data-letter="G"]),
+    #chordGrid[data-focus-letter="A"] .chord-tile:not([data-letter="A"]),
+    #chordGrid[data-focus-letter="B"] .chord-tile:not([data-letter="B"]) {
+      opacity: 0.2;
+      filter: saturate(0.18);
     }
 
     /* Sección agrupada por letra raíz (C, D, E, F, G, A, B) */
@@ -514,10 +632,19 @@
         <option value="grado">Orden: Grado</option>
       </select>
 
-      <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#0f1117] border border-[#2b3140] text-xs font-semibold text-[#e2e8f0] cursor-pointer select-none" title="Agrupar visualmente en bloques colapsables por letra raíz">
-        <input id="toggleSections" type="checkbox" checked class="accent-[#58a6ff]" />
-        <span>Secciones por letra</span>
-      </label>
+      <!-- Selector de vistas: Modo cuadrícula (por defecto) vs Por notas (desplegable) -->
+      <div id="viewSwitcher" class="inline-flex items-center p-0.5 rounded-md bg-[#0f1117] border border-[#2b3140]" role="tablist" aria-label="Alternar vista">
+        <button id="btnViewMosaic" type="button" role="tab" aria-selected="true"
+          class="view-btn px-2.5 py-1 rounded text-xs font-bold transition flex items-center gap-1 bg-[#1f6feb] text-white shadow-sm"
+          title="Modo cuadrícula tipo mosaico para comparar todos los acordes (tecla V)">
+          <span>▦</span><span>Modo cuadrícula</span>
+        </button>
+        <button id="btnViewSections" type="button" role="tab" aria-selected="false"
+          class="view-btn px-2.5 py-1 rounded text-xs font-bold transition flex items-center gap-1 text-[#94a3b8] hover:text-white"
+          title="Vista desplegable separada por notas (tecla V)">
+          <span>▤</span><span>Por notas</span>
+        </button>
+      </div>
 
       <span id="counterBadge" class="ml-auto px-2.5 py-1 text-xs font-mono-tech font-bold rounded-full bg-[#0f1117] border border-[#2b3140] text-[#79c0ff]">
         Mostrando 29 / 29 acordes
@@ -570,11 +697,12 @@
       <div class="flex flex-wrap items-center gap-1.5">
         <span class="text-[11px] text-[#8b949e] font-semibold">Zoom:</span>
         <button id="btnZoomOut" class="w-6 h-6 rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-white font-bold text-xs flex items-center justify-center" title="Alejar (-)">−</button>
-        <input id="zoomSlider" type="range" min="42" max="220" value="162" class="w-24 sm:w-32 h-1.5" title="Ajustar ancho de tarjetas (Ctrl/Cmd + rueda)" />
+        <input id="zoomSlider" type="range" min="16" max="220" value="162" class="w-24 sm:w-32 h-1.5" title="Ajustar tamaño de tarjetas o celdas (Ctrl/Cmd + rueda)" />
         <button id="btnZoomIn" class="w-6 h-6 rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-white font-bold text-xs flex items-center justify-center" title="Acercar (+)">+</button>
         <span id="zoomReadout" class="text-[11px] font-mono-tech text-[#8b949e] w-10 text-right">162px</span>
 
-        <div class="flex items-center gap-1 ml-1">
+        <div class="flex flex-wrap items-center gap-1 ml-1">
+          <button id="btnFitAll" class="px-1.5 py-0.5 text-[10px] font-bold rounded bg-[#1f6feb]/25 hover:bg-[#1f6feb]/45 border border-[#1f6feb]/50 text-[#79c0ff]" title="Encajar todos los acordes visibles en la pantalla">Ajustar</button>
           <button data-zoom="48" class="zoom-preset px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-[#c9d1d9]">Micro (1000+)</button>
           <button data-zoom="88" class="zoom-preset px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-[#c9d1d9]">Compacto</button>
           <button data-zoom="136" class="zoom-preset px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-[#c9d1d9]">Medio</button>
@@ -602,7 +730,29 @@
         <span class="w-3 h-3 rounded-sm inline-block border border-white/50" style="background: hsl(222, 68%, 63%);"></span>
         <span><b>#</b> más claro</span>
       </span>
-      <span class="hidden md:inline text-[#6e7681]">· Clic = sonar · <b>►</b> = enviar a bandeja · Ctrl+Rueda = zoom</span>
+      <span class="hidden md:inline text-[#6e7681]">· Clic = sonar · <b>►</b> / Shift+clic = bandeja · <b>V</b> = vista</span>
+    </div>
+  </div>
+
+  <!-- Sub-barra contextual visible en Modo cuadrícula (mosaico) -->
+  <div id="mosaicControls" class="bg-[#121620] border-b border-[#2b3140] px-3 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="font-bold text-[#79c0ff]">Modo cuadrícula</span>
+      <span id="mosaicDimBadge" class="px-2 py-0.5 rounded bg-[#0d1117] border border-[#2b3140] font-mono-tech text-[#c9d1d9]">—</span>
+      <label class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#0d1117] border border-[#2b3140] text-[#cbd5e1] cursor-pointer select-none" title="Añade una línea oscura más marcada entre letras distintas manteniendo juntas las del mismo grupo">
+        <input id="toggleMosaicSeams" type="checkbox" checked class="accent-[#58a6ff]" />
+        <span>Contorno entre letras</span>
+      </label>
+      <label class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#0d1117] border border-[#2b3140] text-[#cbd5e1] cursor-pointer select-none" title="Al pasar el cursor sobre cualquier acorde, atenúa los de otras letras para comparar">
+        <input id="toggleMosaicCompareHover" type="checkbox" class="accent-[#58a6ff]" />
+        <span>Resaltar misma letra al pasar</span>
+      </label>
+    </div>
+    <div class="flex items-center gap-2">
+      <span class="text-[#8b949e] hidden sm:inline">Pasa el cursor sobre una letra de la leyenda para aislarla</span>
+      <button id="btnMosaicFit" class="px-2 py-0.5 rounded bg-[#1f6feb]/25 hover:bg-[#1f6feb]/45 border border-[#1f6feb]/50 text-[#79c0ff] font-semibold">
+        Encajar todo
+      </button>
     </div>
   </div>
 
@@ -819,7 +969,12 @@
         filteredChords: [],
         datasetName: "acordes_29_diatonico_C_major.csv",
         zoom: 162,
-        groupBySections: true,
+        lastSectionsZoom: 162,
+        viewMode: "mosaic", // "mosaic" (Modo cuadrícula por defecto) | "sections"
+        mosaicHasAutoFit: false,
+        mosaicForceCols: null,
+        mosaicGroupSeams: true,
+        mosaicCompareHover: false,
         collapsedGroups: new Set(),
         tray: [],
         trayNextId: 1,
@@ -1359,6 +1514,7 @@
             <span>Diatónico: <b class="text-white">${chord.diatonico}</b></span>
             <span class="ml-auto">#${chord.indice}</span>
           </div>
+          <div class="text-[9.5px] text-[#6e7681] mt-1">Clic: sonar · Shift+clic o ►: añadir a bandeja</div>
         `;
         tip.style.display = "block";
         moveTooltip(e);
@@ -1477,7 +1633,13 @@
           btn.style.background = `hsl(${cfg.h}, ${cfg.s}%, ${cfg.l}%)`;
           btn.style.color = cfg.l > 58 ? "#0d1117" : "#f8fafc";
           btn.textContent = `${letter} (${cnt})`;
-          btn.title = `Filtrar por ${cfg.name}`;
+          btn.title = `Filtrar por ${cfg.name} (pasar el cursor para comparar en la cuadrícula)`;
+          btn.addEventListener("mouseenter", () => {
+            document.getElementById("chordGrid").dataset.focusLetter = letter;
+          });
+          btn.addEventListener("mouseleave", () => {
+            delete document.getElementById("chordGrid").dataset.focusLetter;
+          });
           btn.addEventListener("click", () => {
             const sel = document.getElementById("filterRoot");
             sel.value = sel.value === letter ? "all" : letter;
@@ -1572,21 +1734,92 @@
       }
 
       function updateZoomClass(widthPx) {
-        state.zoom = Math.max(42, Math.min(220, Number(widthPx) || 162));
+        state.zoom = Math.max(16, Math.min(220, Math.round(Number(widthPx) || 162)));
         const grid = document.getElementById("chordGrid");
         grid.style.setProperty("--tile-w", state.zoom + "px");
         grid.style.setProperty("--card-w", state.zoom + "px");
         const gap = state.zoom <= 52 ? 4 : state.zoom <= 90 ? 6 : 8;
         grid.style.setProperty("--grid-gap", gap + "px");
 
-        grid.classList.remove("lod-detail", "lod-medium", "lod-compact", "lod-micro");
-        if (state.zoom >= 168) grid.classList.add("lod-detail");
-        else if (state.zoom >= 116) grid.classList.add("lod-medium");
-        else if (state.zoom >= 72) grid.classList.add("lod-compact");
-        else grid.classList.add("lod-micro");
+        grid.classList.remove("lod-detail", "lod-medium", "lod-compact", "lod-micro", "lod-tiny");
+        if (state.zoom >= 156) grid.classList.add("lod-detail");
+        else if (state.zoom >= 96) grid.classList.add("lod-medium");
+        else if (state.zoom >= 54) grid.classList.add("lod-compact");
+        else if (state.zoom >= 34) grid.classList.add("lod-micro");
+        else grid.classList.add("lod-tiny");
 
         document.getElementById("zoomSlider").value = state.zoom;
         document.getElementById("zoomReadout").textContent = `${state.zoom}px`;
+      }
+
+      // Calcula columnas y tamaño de celda cuadrada para encajar todos los acordes visibles en pantalla
+      function fitMosaicToViewport(showFeedback = false) {
+        const count = state.filteredChords.length;
+        if (!count) return;
+        const workspace = document.getElementById("gridWorkspace");
+        const availW = Math.max(220, workspace.clientWidth - 28);
+        const headerH = document.querySelector("header")?.offsetHeight || 52;
+        const filterH = document.querySelector("section")?.offsetHeight || 86;
+        const legendH = document.getElementById("colorLegend")?.parentElement?.offsetHeight || 30;
+        const mosaicBarEl = document.getElementById("mosaicControls");
+        const mosaicBarH = mosaicBarEl && !mosaicBarEl.classList.contains("hidden") ? mosaicBarEl.offsetHeight : 0;
+        const dockH = document.getElementById("bottomDock")?.offsetHeight || 195;
+        const availH = Math.max(160, window.innerHeight - headerH - filterH - legendH - mosaicBarH - dockH - 36);
+
+        let bestCols = Math.ceil(Math.sqrt(count));
+        let bestCell = 16;
+        for (let cols = 1; cols <= count; cols++) {
+          const rows = Math.ceil(count / cols);
+          const cell = Math.floor(Math.min(availW / cols, availH / rows));
+          if (cell > bestCell) {
+            bestCell = cell;
+            bestCols = cols;
+          }
+        }
+        bestCell = Math.max(16, Math.min(168, bestCell));
+        state.mosaicForceCols = bestCols;
+        state.mosaicHasAutoFit = true;
+        updateZoomClass(bestCell);
+        renderGrid();
+        if (showFeedback) {
+          const rows = Math.ceil(count / bestCols);
+          showToast(`Matriz ajustada: ${bestCols}×${rows} (${bestCell}px por celda)`);
+        }
+      }
+
+      // Alterna entre vista desplegable ("sections") y mosaico continuo ("mosaic")
+      function setViewMode(mode) {
+        const nextMode = mode === "mosaic" ? "mosaic" : "sections";
+        if (state.viewMode === nextMode) return;
+
+        if (nextMode === "mosaic") {
+          state.lastSectionsZoom = state.zoom;
+        } else {
+          state.mosaicForceCols = null;
+          updateZoomClass(state.lastSectionsZoom || 162);
+        }
+
+        state.viewMode = nextMode;
+        const isMosaic = nextMode === "mosaic";
+
+        const btnSec = document.getElementById("btnViewSections");
+        const btnMos = document.getElementById("btnViewMosaic");
+        const activeCls = "bg-[#1f6feb] text-white shadow-sm";
+        const idleCls = "text-[#94a3b8] hover:text-white";
+
+        btnSec.setAttribute("aria-selected", String(!isMosaic));
+        btnMos.setAttribute("aria-selected", String(isMosaic));
+        btnSec.className = `view-btn px-2.5 py-1 rounded text-xs font-bold transition flex items-center gap-1 ${!isMosaic ? activeCls : idleCls}`;
+        btnMos.className = `view-btn px-2.5 py-1 rounded text-xs font-bold transition flex items-center gap-1 ${isMosaic ? activeCls : idleCls}`;
+
+        document.getElementById("mosaicControls").classList.toggle("hidden", !isMosaic);
+        delete document.getElementById("chordGrid").dataset.focusLetter;
+
+        if (isMosaic) {
+          fitMosaicToViewport(false);
+        } else {
+          renderGrid();
+        }
       }
 
       function createChordCard(ch, hideMicroText) {
@@ -1594,6 +1827,7 @@
         const card = document.createElement("div");
         card.className = `chord-tile ${col.accClass} ${col.textClass}`;
         card.style.background = col.bg;
+        card.dataset.letter = col.letter;
 
         const accChip = col.acc
           ? `<span class="tile-acc-chip text-[9px] font-black px-1 rounded bg-black/20 ml-0.5">${col.acc}</span>`
@@ -1649,6 +1883,9 @@
         card.addEventListener("mouseenter", (ev) => {
           showTooltip(ch, ev);
           inspectChord(ch);
+          if (state.viewMode === "mosaic" && state.mosaicCompareHover) {
+            document.getElementById("chordGrid").dataset.focusLetter = col.letter;
+          }
         });
         card.addEventListener("mousemove", moveTooltip);
         card.addEventListener("mouseleave", hideTooltip);
@@ -1660,16 +1897,80 @@
         const grid = document.getElementById("chordGrid");
         const empty = document.getElementById("emptyState");
         grid.innerHTML = "";
+        delete grid.dataset.focusLetter;
+
+        // Restablecer estilos dinámicos de modo mosaico
+        grid.classList.remove("mosaic-mode");
+        grid.style.gridTemplateColumns = "";
+        grid.style.justifyContent = "";
+        grid.style.margin = "";
+        grid.style.gap = "";
 
         if (!state.filteredChords.length) {
           empty.classList.remove("hidden");
+          const badge = document.getElementById("mosaicDimBadge");
+          if (badge) badge.textContent = "0×0";
           return;
         }
         empty.classList.add("hidden");
 
         const hideMicroText = state.zoom < 44;
         const sortBy = document.getElementById("sortBy").value;
-        const useSections = state.groupBySections && sortBy !== "index";
+
+        // VISTA 1: Modo cuadrícula (mosaico cuadrado continuo, idéntico a la foto)
+        if (state.viewMode === "mosaic") {
+          const items = state.filteredChords;
+          const workspace = document.getElementById("gridWorkspace");
+          const availW = Math.max(220, workspace.clientWidth - 28);
+          let cellPx = Math.max(16, Math.min(220, state.zoom));
+          let cols = state.mosaicForceCols
+            ? Math.max(1, Math.min(items.length, state.mosaicForceCols))
+            : Math.max(1, Math.min(items.length, Math.floor(availW / cellPx)));
+
+          if (cols * cellPx > availW) {
+            cols = Math.max(1, Math.floor(availW / cellPx));
+            if (cols < 1 || cols * cellPx > availW) {
+              cols = Math.max(1, cols);
+              cellPx = Math.max(16, Math.floor(availW / cols));
+            }
+          }
+
+          const rows = Math.ceil(items.length / cols);
+          grid.classList.add("mosaic-mode");
+          grid.style.display = "grid";
+          grid.style.gridTemplateColumns = `repeat(${cols}, ${cellPx}px)`;
+          grid.style.justifyContent = "center";
+          grid.style.margin = "0 auto";
+          grid.style.gap = "0px";
+
+          const frag = document.createDocumentFragment();
+          for (let i = 0; i < items.length; i++) {
+            const card = createChordCard(items[i], hideMicroText);
+            const rowIdx = Math.floor(i / cols);
+            const colIdx = i % cols;
+            if (rowIdx === 0) card.classList.add("mosaic-row-0");
+            if (colIdx === 0) card.classList.add("mosaic-col-0");
+
+            if (state.mosaicGroupSeams) {
+              const curLetter = card.dataset.letter;
+              if (colIdx > 0 && parseRootAndAcc(items[i - 1].cifrado).letter !== curLetter) {
+                card.classList.add("seam-left");
+              }
+              if (rowIdx > 0 && parseRootAndAcc(items[i - cols].cifrado).letter !== curLetter) {
+                card.classList.add("seam-top");
+              }
+            }
+            frag.appendChild(card);
+          }
+          grid.appendChild(frag);
+
+          const badge = document.getElementById("mosaicDimBadge");
+          if (badge) badge.textContent = `${cols}×${rows} · ${cellPx}px`;
+          return;
+        }
+
+        // VISTA 2: Secciones desplegables por nota raíz (o lista continua si el orden es índice CSV)
+        const useSections = sortBy !== "index";
 
         if (!useSections) {
           grid.style.display = "grid";
@@ -1973,8 +2274,15 @@
         document.getElementById("filterDiatonic").value = "all";
         document.getElementById("searchInput").value = "";
         populateDynamicFilters();
-        if (suggestedZoom !== null) updateZoomClass(suggestedZoom);
-        applyFiltersAndRender();
+        if (suggestedZoom !== null) state.lastSectionsZoom = suggestedZoom;
+        if (state.viewMode === "mosaic") {
+          state.mosaicForceCols = null;
+          applyFiltersAndRender();
+          fitMosaicToViewport(false);
+        } else {
+          if (suggestedZoom !== null) updateZoomClass(suggestedZoom);
+          applyFiltersAndRender();
+        }
       }
 
       function handleCsvFile(file) {
@@ -2047,10 +2355,25 @@
             el.addEventListener(id === "searchInput" ? "input" : "change", applyFiltersAndRender);
           }
         });
-        document.getElementById("toggleSections").addEventListener("change", (ev) => {
-          state.groupBySections = Boolean(ev.target.checked);
+
+        // Selector de vistas (Modo cuadrícula vs Por notas)
+        document.getElementById("btnViewSections").addEventListener("click", () => setViewMode("sections"));
+        document.getElementById("btnViewMosaic").addEventListener("click", () => setViewMode("mosaic"));
+        document.getElementById("toggleMosaicSeams").addEventListener("change", (ev) => {
+          state.mosaicGroupSeams = Boolean(ev.target.checked);
           renderGrid();
         });
+        document.getElementById("toggleMosaicCompareHover").addEventListener("change", (ev) => {
+          state.mosaicCompareHover = Boolean(ev.target.checked);
+          if (!state.mosaicCompareHover) {
+            delete document.getElementById("chordGrid").dataset.focusLetter;
+          }
+        });
+        document.getElementById("btnMosaicFit").addEventListener("click", () => fitMosaicToViewport(true));
+        document.getElementById("chordGrid").addEventListener("mouseleave", () => {
+          delete document.getElementById("chordGrid").dataset.focusLetter;
+        });
+
         document.getElementById("btnClearSearch").addEventListener("click", () => {
           document.getElementById("searchInput").value = "";
           applyFiltersAndRender();
@@ -2071,21 +2394,33 @@
         document.getElementById("btnStopAudio").addEventListener("click", stopTrayPlayback);
 
         // Zoom
+        const zoomStep = (dir) => {
+          state.mosaicForceCols = null;
+          const step = state.zoom < 60 ? Math.max(6, Math.round(state.zoom * 0.2)) : 22;
+          updateZoomClass(state.zoom + dir * step);
+          renderGrid();
+        };
         const zoomSlider = document.getElementById("zoomSlider");
         zoomSlider.addEventListener("input", (ev) => {
+          state.mosaicForceCols = null;
           updateZoomClass(ev.target.value);
           renderGrid();
         });
-        document.getElementById("btnZoomOut").addEventListener("click", () => {
-          updateZoomClass(state.zoom - 22);
-          renderGrid();
-        });
-        document.getElementById("btnZoomIn").addEventListener("click", () => {
-          updateZoomClass(state.zoom + 22);
-          renderGrid();
+        document.getElementById("btnZoomOut").addEventListener("click", () => zoomStep(-1));
+        document.getElementById("btnZoomIn").addEventListener("click", () => zoomStep(1));
+        document.getElementById("btnFitAll").addEventListener("click", () => {
+          if (state.viewMode === "mosaic") {
+            fitMosaicToViewport(true);
+          } else {
+            const n = state.filteredChords.length;
+            const target = n >= 400 ? 44 : n >= 100 ? 78 : 136;
+            updateZoomClass(target);
+            renderGrid();
+          }
         });
         document.querySelectorAll(".zoom-preset").forEach(btn => {
           btn.addEventListener("click", () => {
+            state.mosaicForceCols = null;
             updateZoomClass(Number(btn.dataset.zoom));
             renderGrid();
           });
@@ -2095,11 +2430,24 @@
         window.addEventListener("wheel", (ev) => {
           if (ev.ctrlKey || ev.metaKey) {
             ev.preventDefault();
-            const delta = ev.deltaY < 0 ? 16 : -16;
+            state.mosaicForceCols = null;
+            const step = state.zoom < 60 ? Math.max(4, Math.round(state.zoom * 0.14)) : 16;
+            const delta = ev.deltaY < 0 ? step : -step;
             updateZoomClass(state.zoom + delta);
             renderGrid();
           }
         }, { passive: false });
+
+        // Reajustar mosaico automáticamente al redimensionar la ventana
+        let resizeTimer = null;
+        window.addEventListener("resize", () => {
+          if (state.viewMode !== "mosaic") return;
+          clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(() => {
+            if (state.mosaicForceCols !== null) fitMosaicToViewport(false);
+            else renderGrid();
+          }, 120);
+        });
 
         // Bandeja
         document.getElementById("btnPlayTray").addEventListener("click", playTrayProgression);
@@ -2138,12 +2486,12 @@
             playTrayProgression();
           } else if (ev.key === "Escape") {
             stopTrayPlayback();
+          } else if (ev.key === "v" || ev.key === "V") {
+            setViewMode(state.viewMode === "sections" ? "mosaic" : "sections");
           } else if (ev.key === "+" || ev.key === "=") {
-            updateZoomClass(state.zoom + 18);
-            renderGrid();
+            zoomStep(1);
           } else if (ev.key === "-") {
-            updateZoomClass(state.zoom - 18);
-            renderGrid();
+            zoomStep(-1);
           }
         });
       }
@@ -2154,8 +2502,11 @@
       function init() {
         buildPianoKeys();
         bindEvents();
-        loadDataset([...PRELOADED_29], "CSV precargado: acordes_29_diatonico_C_major.csv", 162);
         renderTray();
+        loadDataset([...PRELOADED_29], "CSV precargado: acordes_29_diatonico_C_major.csv", 162);
+        requestAnimationFrame(() => {
+          if (state.viewMode === "mosaic") fitMosaicToViewport(false);
+        });
       }
 
       init();

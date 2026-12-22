@@ -1,0 +1,2165 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Navegador de Acordes &amp; Constructor MIDI</title>
+  <!-- Tailwind CSS para diseño adaptativo y pulido -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tone.js para síntesis de audio de estudio (con respaldo nativo Web Audio API) -->
+  <script src="https://cdn.jsdelivr.net/npm/tone@14.8.49/build/Tone.js" defer></script>
+  <style>
+    :root {
+      --bg-main: #0f1117;
+      --bg-panel: #171a23;
+      --bg-elevated: #1e222e;
+      --border-subtle: #2b3140;
+      --text-primary: #f1f5f9;
+      --text-muted: #94a3b8;
+      --tile-w: 162px;
+      --grid-gap: 8px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--bg-main);
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Inter", "Helvetica Neue", Arial, sans-serif;
+      overflow-x: hidden;
+      min-height: 100vh;
+    }
+
+    .font-mono-tech {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    }
+
+    /* Scrollbars discretas estilo DAW */
+    ::-webkit-scrollbar {
+      width: 8px;
+      height: 8px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0d1117;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #30363d;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #484f58;
+    }
+
+    /* Cuadrícula adaptativa de alto rendimiento para 10 a 1000+ acordes */
+    .chord-grid,
+    #chordGrid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(var(--tile-w), 1fr));
+      gap: var(--grid-gap);
+      align-items: stretch;
+    }
+
+    /* Sección agrupada por letra raíz (C, D, E, F, G, A, B) */
+    .group-section {
+      background: rgba(23, 26, 35, 0.78);
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      overflow: hidden;
+      margin-bottom: 12px;
+    }
+    .group-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 12px;
+      cursor: pointer;
+      user-select: none;
+      background: rgba(15, 17, 23, 0.65);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+      transition: background 0.14s ease;
+    }
+    .group-header:hover {
+      background: rgba(30, 34, 46, 0.92);
+    }
+    .group-body {
+      padding: 10px;
+    }
+    .group-section.collapsed .group-body {
+      display: none;
+    }
+    .group-section.collapsed .group-chevron {
+      transform: rotate(-90deg);
+    }
+    .group-chevron {
+      display: inline-block;
+      transition: transform 0.15s ease;
+      font-size: 11px;
+      opacity: 0.85;
+    }
+
+    /* Tarjeta base de acorde */
+    .chord-tile {
+      position: relative;
+      border-radius: 8px;
+      cursor: pointer;
+      user-select: none;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
+      content-visibility: auto;
+      contain-intrinsic-size: 96px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+
+    /* Distinción visual extra para # (más luminoso) y b (más profundo) */
+    .chord-tile.acc-sharp {
+      border-top-color: rgba(255, 255, 255, 0.55);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 2px 6px rgba(0, 0, 0, 0.28);
+    }
+    .chord-tile.acc-flat {
+      border-color: rgba(0, 0, 0, 0.45);
+      box-shadow: inset 0 -2px 6px rgba(0, 0, 0, 0.35), 0 2px 6px rgba(0, 0, 0, 0.38);
+    }
+    .chord-tile.acc-nat {
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+    }
+
+    .chord-tile:hover {
+      transform: translateY(-1px) scale(1.015);
+      z-index: 15;
+      filter: brightness(1.06);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5), 0 0 0 1.5px rgba(255, 255, 255, 0.65);
+    }
+
+    .chord-tile.playing-flash {
+      animation: chordPulse 0.48s ease-out;
+      box-shadow: 0 0 0 2px #fff, 0 0 18px rgba(255, 255, 255, 0.55);
+      z-index: 20;
+    }
+
+    @keyframes chordPulse {
+      0% { transform: scale(0.97); filter: brightness(1.3); }
+      60% { transform: scale(1.02); filter: brightness(1.12); }
+      100% { transform: scale(1); filter: brightness(1); }
+    }
+
+    /* Botón ► enviar a bandeja */
+    .send-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: rgba(0, 0, 0, 0.24);
+      color: inherit;
+      font-weight: 700;
+      line-height: 1;
+      transition: background 0.12s ease, transform 0.12s ease, opacity 0.12s ease;
+      cursor: pointer;
+    }
+    .send-btn:hover {
+      background: rgba(0, 0, 0, 0.52);
+      transform: scale(1.1);
+    }
+    .text-dark-ink .send-btn {
+      border-color: rgba(13, 17, 23, 0.28);
+      background: rgba(13, 17, 23, 0.12);
+    }
+    .text-dark-ink .send-btn:hover {
+      background: rgba(13, 17, 23, 0.26);
+    }
+
+    /* Niveles de Detalle (LOD) controlados desde el contenedor #chordGrid */
+    /* DETALLE (>= 168px) */
+    .lod-detail .chord-tile {
+      min-height: 132px;
+      padding: 10px 11px;
+    }
+    .lod-detail .tile-title { font-size: 1.08rem; font-weight: 800; letter-spacing: -0.02em; }
+    .lod-detail .send-btn { width: 26px; height: 26px; font-size: 11px; }
+
+    /* MEDIO (96px - 167px) */
+    .lod-medium .chord-tile {
+      min-height: 82px;
+      padding: 7px 8px;
+    }
+    .lod-medium .tile-title { font-size: 0.92rem; font-weight: 800; }
+    .lod-medium .tile-family,
+    .lod-medium .tile-intervals,
+    .lod-medium .tile-missing { display: none; }
+    .lod-medium .send-btn { width: 22px; height: 22px; font-size: 10px; }
+
+    /* COMPACTO (52px - 95px) */
+    .lod-compact .chord-tile {
+      min-height: 48px;
+      padding: 4px 5px;
+      border-radius: 6px;
+    }
+    .lod-compact .tile-title { font-size: 0.72rem; font-weight: 800; line-height: 1.05; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .lod-compact .tile-notes,
+    .lod-compact .tile-family,
+    .lod-compact .tile-intervals,
+    .lod-compact .tile-missing,
+    .lod-compact .tile-badges { display: none; }
+    .lod-compact .tile-grado { font-size: 0.62rem; opacity: 0.85; }
+    .lod-compact .send-btn { width: 18px; height: 18px; font-size: 9px; border-radius: 4px; }
+
+    /* MICRO (26px - 51px) */
+    .lod-micro .chord-tile {
+      min-height: 28px;
+      height: 28px;
+      padding: 2px 3px;
+      border-radius: 4px;
+      justify-content: center;
+      align-items: center;
+    }
+    .lod-micro .tile-title {
+      font-size: 0.56rem;
+      font-weight: 700;
+      line-height: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+    .lod-micro .tile-title-hide { display: none; }
+    .lod-micro .tile-grado,
+    .lod-micro .tile-notes,
+    .lod-micro .tile-family,
+    .lod-micro .tile-intervals,
+    .lod-micro .tile-missing,
+    .lod-micro .tile-badges,
+    .lod-micro .tile-acc-chip { display: none; }
+    .lod-micro .send-btn {
+      position: absolute;
+      inset: 1px 1px auto auto;
+      width: 14px;
+      height: 14px;
+      font-size: 7px;
+      border-radius: 3px;
+      opacity: 0;
+    }
+    .lod-micro .chord-tile:hover .send-btn { opacity: 1; }
+
+    /* Tooltip flotante dinámico */
+    #chordTooltip {
+      position: fixed;
+      pointer-events: none;
+      z-index: 9999;
+      background: rgba(13, 17, 23, 0.96);
+      border: 1px solid #484f58;
+      border-radius: 10px;
+      padding: 10px 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.7);
+      max-width: 280px;
+      backdrop-filter: blur(8px);
+      display: none;
+    }
+
+    /* Overlay de Drag & Drop de archivo CSV */
+    #dropOverlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(13, 17, 23, 0.88);
+      border: 3px dashed #58a6ff;
+      z-index: 10000;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(4px);
+    }
+    #dropOverlay.active {
+      display: flex;
+    }
+
+    /* Tarjeta dentro de la bandeja inferior */
+    .tray-card {
+      position: relative;
+      flex: 0 0 auto;
+      width: 158px;
+      border-radius: 8px;
+      padding: 7px 8px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      transition: transform 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+      cursor: grab;
+      overflow: hidden;
+    }
+    .tray-card:active { cursor: grabbing; }
+    .tray-card.dragging { opacity: 0.4; transform: scale(0.96); }
+    .tray-card.drag-over {
+      box-shadow: -4px 0 0 0 #58a6ff, 0 0 16px rgba(88, 166, 255, 0.45);
+    }
+    .tray-card.is-playing {
+      box-shadow: 0 0 0 2px #fff, 0 0 20px rgba(255, 255, 255, 0.55);
+      transform: translateY(-2px);
+    }
+    .tray-progress {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 3px;
+      width: 0%;
+      background: rgba(255, 255, 255, 0.92);
+      pointer-events: none;
+    }
+
+    /* Mini Piano Roll */
+    .piano-wrap {
+      position: relative;
+      height: 44px;
+      display: flex;
+      user-select: none;
+    }
+    .piano-white {
+      position: relative;
+      flex: 1 1 0%;
+      height: 100%;
+      background: #e6edf3;
+      border: 1px solid #30363d;
+      border-radius: 0 0 4px 4px;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 2px;
+      font-size: 8px;
+      color: #484f58;
+      font-weight: 700;
+    }
+    .piano-black {
+      position: absolute;
+      top: 0;
+      width: 62%;
+      height: 58%;
+      background: #161b22;
+      border: 1px solid #0d1117;
+      border-radius: 0 0 3px 3px;
+      z-index: 3;
+      right: -31%;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding-bottom: 2px;
+      font-size: 7px;
+      color: #8b949e;
+    }
+    .piano-key-active {
+      box-shadow: inset 0 -3px 0 rgba(0, 0, 0, 0.3);
+      color: #fff !important;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+    }
+    .piano-key-matched {
+      outline: 2px solid #f59e0b;
+      outline-offset: -2px;
+      z-index: 4;
+    }
+
+    /* Animación de pulso en contador de bandeja al añadir acorde */
+    @keyframes badgeBump {
+      0% { transform: scale(1); }
+      45% { transform: scale(1.28); }
+      100% { transform: scale(1); }
+    }
+    .badge-bump { animation: badgeBump 0.28s ease-out; }
+
+    /* Toast */
+    #toastBox {
+      position: fixed;
+      top: 66px;
+      right: 16px;
+      z-index: 11000;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      pointer-events: none;
+    }
+    .toast-item {
+      background: #1c222b;
+      border: 1px solid #58a6ff;
+      color: #f0f6fc;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      animation: toastIn 0.2s ease-out;
+    }
+    @keyframes toastIn {
+      from { opacity: 0; transform: translateY(-6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+
+    /* Slider compacto */
+    input[type="range"] {
+      accent-color: #58a6ff;
+      cursor: pointer;
+    }
+
+    .text-dark-ink {
+      color: #0e1117;
+    }
+    .text-light-ink {
+      color: #f8fafc;
+    }
+  </style>
+</head>
+<body class="flex flex-col">
+
+  <!-- Overlay Drag & Drop CSV -->
+  <div id="dropOverlay">
+    <div class="text-center px-8 py-6 rounded-xl bg-[#161b22] border border-[#58a6ff] shadow-2xl">
+      <div class="text-3xl mb-2">📂</div>
+      <div class="text-lg font-bold text-white">Suelta tu archivo CSV aquí</div>
+      <div class="text-sm text-[#8b949e] mt-1">Se detectarán automáticamente las columnas y delimitadores (<code>,</code>, <code>;</code> o tab)</div>
+    </div>
+  </div>
+
+  <!-- Tooltip flotante -->
+  <div id="chordTooltip"></div>
+
+  <!-- Contenedor de notificaciones Toast -->
+  <div id="toastBox"></div>
+
+  <!-- Input de archivo CSV oculto -->
+  <input type="file" id="csvFileInput" accept=".csv,.tsv,.txt,text/csv" class="hidden" />
+
+  <!-- 1. HEADER SUPERIOR COMPACTO STICKY -->
+  <header class="sticky top-0 z-40 bg-[#161b22]/95 backdrop-blur border-b border-[#30363d] px-3 sm:px-4 py-2">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-[#e04f44] via-[#d99b26] to-[#3b82f6] flex items-center justify-center shadow shrink-0">
+          <span class="text-white font-black text-sm">♫</span>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-sm sm:text-base font-extrabold tracking-tight text-white truncate leading-tight">
+            Navegador de Acordes &amp; Constructor MIDI
+          </h1>
+          <div class="text-[11px] text-[#8b949e] truncate leading-tight" id="datasetLabel">
+            CSV precargado: acordes_29_diatonico_C_major.csv (29 acordes)
+          </div>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button id="btnLoadCsv" class="px-2.5 py-1.5 text-xs font-semibold rounded-md bg-[#238636] hover:bg-[#2ea043] text-white border border-white/10 transition flex items-center gap-1.5" title="Cargar un archivo CSV propio o arrastrar a la ventana">
+          <span>📂</span><span>Cargar CSV</span>
+        </button>
+        <button id="btnRestore29" class="px-2.5 py-1.5 text-xs font-semibold rounded-md bg-[#21262d] hover:bg-[#30363d] text-[#f0f6fc] border border-[#30363d] transition" title="Restaurar los 29 acordes diatónicos de C mayor">
+          Restaurar CSV (29)
+        </button>
+        <button id="btnDemo120" class="px-2.5 py-1.5 text-xs font-semibold rounded-md bg-[#21262d] hover:bg-[#30363d] text-[#f0f6fc] border border-[#30363d] transition" title="Generar 120 acordes cromáticos con # y b para probar colores y densidad">
+          Demo 120 cromáticos (#/b)
+        </button>
+        <button id="btnDemo1000" class="px-2.5 py-1.5 text-xs font-semibold rounded-md bg-[#1f6feb]/25 hover:bg-[#1f6feb]/40 text-[#79c0ff] border border-[#1f6feb]/50 transition" title="Generar 1000 acordes para probar vista masiva y zoom">
+          Demo 1000
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 2. BARRA DE FILTROS, AUDIO Y ZOOM -->
+  <section class="bg-[#161b22] border-b border-[#30363d] px-3 sm:px-4 py-2 space-y-2">
+    <!-- Fila A: Búsqueda y filtros -->
+    <div class="flex flex-wrap items-center gap-2">
+      <div class="relative flex-1 min-w-[180px] max-w-xs">
+        <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-[#8b949e] text-xs">🔍</span>
+        <input id="searchInput" type="text" placeholder="Buscar cifrado, grado, familia, notas..." class="w-full pl-7 pr-7 py-1.5 text-xs rounded-md bg-[#0d1117] border border-[#30363d] text-white placeholder-[#6e7681] focus:outline-none focus:border-[#58a6ff]" />
+        <button id="btnClearSearch" class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-[#8b949e] hover:text-white text-xs" title="Limpiar búsqueda">×</button>
+      </div>
+
+      <select id="filterRoot" class="px-2 py-1.5 text-xs rounded-md bg-[#0d1117] border border-[#30363d] text-[#f0f6fc] focus:outline-none focus:border-[#58a6ff]" title="Filtrar por tónica">
+        <option value="all">Tónica: Todas</option>
+        <option value="C">C (Do)</option>
+        <option value="D">D (Re)</option>
+        <option value="E">E (Mi)</option>
+        <option value="F">F (Fa)</option>
+        <option value="G">G (Sol)</option>
+        <option value="A">A (La)</option>
+        <option value="B">B (Si)</option>
+      </select>
+
+      <select id="filterAcc" class="px-2 py-1.5 text-xs rounded-md bg-[#0d1117] border border-[#30363d] text-[#f0f6fc] focus:outline-none focus:border-[#58a6ff]" title="Filtrar por alteración">
+        <option value="all">Alteración: Todas</option>
+        <option value="nat">Natural</option>
+        <option value="#"># Sostenido (más claro)</option>
+        <option value="b">b Bemol (más oscuro)</option>
+      </select>
+
+      <select id="filterFamily" class="px-2 py-1.5 text-xs rounded-md bg-[#0d1117] border border-[#30363d] text-[#f0f6fc] focus:outline-none focus:border-[#58a6ff] max-w-[165px]" title="Filtrar por familia">
+        <option value="all">Familia: Todas</option>
+      </select>
+
+      <select id="filterExtra" class="px-2 py-1.5 text-xs rounded-md bg-[#0d1117] border border-[#30363d] text-[#f0f6fc] focus:outline-none focus:border-[#58a6ff]" title="Filtrar por cantidad de notas extra">
+        <option value="all">Extra: Todos</option>
+      </select>
+
+      <select id="filterDiatonic" class="px-2 py-1.5 text-xs rounded-md bg-[#0d1117] border border-[#30363d] text-[#f0f6fc] focus:outline-none focus:border-[#58a6ff]" title="Filtrar por condición diatónica">
+        <option value="all">Diatónico: Todos</option>
+      </select>
+
+      <select id="sortBy" class="px-2 py-1.5 text-xs rounded-md bg-[#0f1117] border border-[#2b3140] text-[#f1f5f9] focus:outline-none focus:border-[#58a6ff]" title="Ordenar acordes">
+        <option value="root_cb" selected>Orden: Nota raíz (C → B)</option>
+        <option value="root_ag">Orden: Nota raíz (A → G)</option>
+        <option value="index">Orden: Complejidad / CSV (indice)</option>
+        <option value="familia">Orden: Familia</option>
+        <option value="grado">Orden: Grado</option>
+      </select>
+
+      <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[#0f1117] border border-[#2b3140] text-xs font-semibold text-[#e2e8f0] cursor-pointer select-none" title="Agrupar visualmente en bloques colapsables por letra raíz">
+        <input id="toggleSections" type="checkbox" checked class="accent-[#58a6ff]" />
+        <span>Secciones por letra</span>
+      </label>
+
+      <span id="counterBadge" class="ml-auto px-2.5 py-1 text-xs font-mono-tech font-bold rounded-full bg-[#0f1117] border border-[#2b3140] text-[#79c0ff]">
+        Mostrando 29 / 29 acordes
+      </span>
+    </div>
+
+    <!-- Fila B: Audio (Tone.js) y Zoom de cuadrícula -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-[#30363d]/70">
+      <!-- Controles de Audio -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span id="audioStatus" class="inline-flex items-center gap-1.5 px-2 py-1 rounded text-[11px] font-semibold bg-[#0d1117] border border-[#30363d] text-[#8b949e]" title="Estado del motor de audio">
+          <span id="audioDot" class="w-2 h-2 rounded-full bg-[#f59e0b]"></span>
+          <span id="audioStatusText">Audio listo</span>
+        </span>
+
+        <select id="timbreSelect" class="px-2 py-1 text-xs rounded bg-[#0d1117] border border-[#30363d] text-[#f0f6fc]" title="Timbre del sintetizador">
+          <option value="rhodes">Timbre: Rhodes</option>
+          <option value="pad">Timbre: Pad cálido</option>
+          <option value="piano">Timbre: Piano suave</option>
+          <option value="organ">Timbre: Órgano</option>
+        </select>
+
+        <select id="playModeSelect" class="px-2 py-1 text-xs rounded bg-[#0d1117] border border-[#30363d] text-[#f0f6fc]" title="Modo de reproducción">
+          <option value="block">Modo: Bloque</option>
+          <option value="arpeggio">Modo: Arpegio</option>
+        </select>
+
+        <select id="voicingSelect" class="px-2 py-1 text-xs rounded bg-[#0d1117] border border-[#30363d] text-[#f0f6fc]" title="Disposición de las voces">
+          <option value="closed">Voicing: Cerrado</option>
+          <option value="open">Voicing: Abierto</option>
+        </select>
+
+        <select id="octaveSelect" class="px-2 py-1 text-xs rounded bg-[#0d1117] border border-[#30363d] text-[#f0f6fc]" title="Octava base">
+          <option value="2">Oct: 2</option>
+          <option value="3" selected>Oct: 3</option>
+          <option value="4">Oct: 4</option>
+        </select>
+
+        <div class="flex items-center gap-1 px-2 py-0.5 rounded bg-[#0d1117] border border-[#30363d]" title="Volumen general">
+          <span class="text-[11px] text-[#8b949e]">🔊</span>
+          <input id="volumeSlider" type="range" min="0" max="100" value="72" class="w-16 h-1.5" />
+        </div>
+
+        <button id="btnStopAudio" class="px-2 py-1 text-xs font-semibold rounded bg-[#da3633]/20 hover:bg-[#da3633]/40 text-[#ff7b72] border border-[#da3633]/40 transition" title="Detener audio (Esc)">
+          ■ Stop
+        </button>
+      </div>
+
+      <!-- Controles de Zoom -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <span class="text-[11px] text-[#8b949e] font-semibold">Zoom:</span>
+        <button id="btnZoomOut" class="w-6 h-6 rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-white font-bold text-xs flex items-center justify-center" title="Alejar (-)">−</button>
+        <input id="zoomSlider" type="range" min="42" max="220" value="162" class="w-24 sm:w-32 h-1.5" title="Ajustar ancho de tarjetas (Ctrl/Cmd + rueda)" />
+        <button id="btnZoomIn" class="w-6 h-6 rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-white font-bold text-xs flex items-center justify-center" title="Acercar (+)">+</button>
+        <span id="zoomReadout" class="text-[11px] font-mono-tech text-[#8b949e] w-10 text-right">162px</span>
+
+        <div class="flex items-center gap-1 ml-1">
+          <button data-zoom="48" class="zoom-preset px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-[#c9d1d9]">Micro (1000+)</button>
+          <button data-zoom="88" class="zoom-preset px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-[#c9d1d9]">Compacto</button>
+          <button data-zoom="136" class="zoom-preset px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-[#c9d1d9]">Medio</button>
+          <button data-zoom="188" class="zoom-preset px-1.5 py-0.5 text-[10px] font-semibold rounded bg-[#0d1117] hover:bg-[#30363d] border border-[#30363d] text-[#c9d1d9]">Detalle</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3. LEYENDA CROMÁTICA INTERACTIVA -->
+  <div class="bg-[#0d1117] border-b border-[#30363d] px-3 sm:px-4 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+    <div id="colorLegend" class="flex flex-wrap items-center gap-1.5">
+      <!-- Generado por JS -->
+    </div>
+    <div class="flex items-center gap-2 text-[#8b949e]">
+      <span class="inline-flex items-center gap-1">
+        <span class="w-3 h-3 rounded-sm inline-block border border-white/20" style="background: hsl(222, 78%, 34%);"></span>
+        <span><b>b</b> más oscuro</span>
+      </span>
+      <span class="inline-flex items-center gap-1">
+        <span class="w-3 h-3 rounded-sm inline-block border border-white/20" style="background: hsl(222, 74%, 48%);"></span>
+        <span>Natural</span>
+      </span>
+      <span class="inline-flex items-center gap-1">
+        <span class="w-3 h-3 rounded-sm inline-block border border-white/50" style="background: hsl(222, 68%, 63%);"></span>
+        <span><b>#</b> más claro</span>
+      </span>
+      <span class="hidden md:inline text-[#6e7681]">· Clic = sonar · <b>►</b> = enviar a bandeja · Ctrl+Rueda = zoom</span>
+    </div>
+  </div>
+
+  <!-- 4. ESPACIO PRINCIPAL: CUADRÍCULA ADAPTATIVA -->
+  <main id="gridWorkspace" class="flex-1 px-3 sm:px-4 py-3 pb-[240px] min-h-[300px]">
+    <div id="chordGrid" class="lod-medium"></div>
+    <div id="emptyState" class="hidden py-16 text-center text-[#8b949e]">
+      <div class="text-3xl mb-2">🎚️</div>
+      <div class="text-sm font-semibold text-[#f0f6fc]">No hay acordes que coincidan con los filtros actuales</div>
+      <button id="btnResetFilters" class="mt-3 px-3 py-1.5 text-xs font-semibold rounded-md bg-[#21262d] hover:bg-[#30363d] text-white border border-[#30363d]">
+        Limpiar filtros
+      </button>
+    </div>
+  </main>
+
+  <!-- 5 & 6. PANEL INFERIOR PERSISTENTE: INSPECTOR PIANO ROLL + BANDEJA DE ACORDES -->
+  <div id="bottomDock" class="fixed bottom-0 left-0 right-0 z-40 bg-[#161b22]/98 backdrop-blur border-t border-[#30363d] shadow-[0_-8px_30px_rgba(0,0,0,0.55)]">
+    <!-- Mini Piano Roll Inspector -->
+    <div id="pianoInspector" class="border-b border-[#30363d] px-3 sm:px-4 py-1.5 flex items-center gap-3 bg-[#0d1117]/90">
+      <div class="shrink-0 w-44 sm:w-56 min-w-0">
+        <div class="flex items-center gap-1.5">
+          <button id="btnTogglePiano" class="text-[11px] text-[#8b949e] hover:text-white" title="Mostrar/ocultar piano roll">▾</button>
+          <span id="inspChordName" class="text-sm font-extrabold text-white truncate">Pasa o haz clic en un acorde</span>
+        </div>
+        <div id="inspChordMeta" class="text-[10px] font-mono-tech text-[#8b949e] truncate">
+          Anillo dorado = notas en tus_intervalos
+        </div>
+      </div>
+      <div id="pianoKeysWrap" class="flex-1 max-w-2xl piano-wrap overflow-hidden rounded">
+        <!-- Generado por JS -->
+      </div>
+    </div>
+
+    <!-- Bandeja de Acordes -->
+    <div class="px-3 sm:px-4 py-2">
+      <!-- Barra superior de la bandeja -->
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="btnToggleTray" class="text-xs font-extrabold text-white flex items-center gap-1.5 hover:text-[#79c0ff] transition">
+            <span id="trayChevron">▾</span>
+            <span>Bandeja de Acordes</span>
+            <span id="trayCountBadge" class="px-1.5 py-0.5 text-[10px] font-mono-tech rounded-full bg-[#1f6feb] text-white">0</span>
+          </button>
+          <span id="trayStats" class="text-[11px] font-mono-tech text-[#8b949e]">0 compases · 0.0 s</span>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button id="btnPlayTray" class="px-2.5 py-1 text-xs font-bold rounded bg-[#238636] hover:bg-[#2ea043] text-white border border-white/10 transition flex items-center gap-1" title="Reproducir progresión (Espacio)">
+            <span id="playTrayIcon">▶</span><span id="playTrayText">Reproducir</span>
+          </button>
+          <button id="btnStopTray" class="px-2 py-1 text-xs font-semibold rounded bg-[#21262d] hover:bg-[#30363d] text-[#f0f6fc] border border-[#30363d]" title="Detener">
+            ■
+          </button>
+          <label class="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0d1117] border border-[#30363d] text-[11px] text-[#c9d1d9] cursor-pointer" title="Repetir en bucle">
+            <input id="loopToggle" type="checkbox" class="accent-[#58a6ff]" />
+            <span>Loop</span>
+          </label>
+
+          <div class="flex items-center gap-1 px-2 py-0.5 rounded bg-[#0d1117] border border-[#30363d]" title="Tempo en pulsos por minuto">
+            <span class="text-[10px] text-[#8b949e] font-semibold">BPM</span>
+            <input id="bpmInput" type="number" min="40" max="240" value="100" class="w-11 bg-transparent text-xs font-mono-tech text-white text-center focus:outline-none" />
+          </div>
+
+          <select id="defaultDurationSelect" class="px-2 py-1 text-xs rounded bg-[#0d1117] border border-[#30363d] text-[#f0f6fc]" title="Duración por defecto al añadir acordes">
+            <option value="4" selected>Def: Redonda (4/4)</option>
+            <option value="2">Def: Blanca (2)</option>
+            <option value="1">Def: Negra (1)</option>
+            <option value="8">Def: 2 Redondas (8)</option>
+          </select>
+
+          <button id="btnCopyProg" class="px-2 py-1 text-xs font-semibold rounded bg-[#21262d] hover:bg-[#30363d] text-[#f0f6fc] border border-[#30363d]" title="Copiar lista de cifrados al portapapeles">
+            Copiar cifrado
+          </button>
+          <button id="btnClearTray" class="px-2 py-1 text-xs font-semibold rounded bg-[#21262d] hover:bg-[#da3633]/30 text-[#ff7b72] border border-[#30363d]" title="Vaciar bandeja">
+            Vaciar
+          </button>
+          <button id="btnExportMidi" class="px-3 py-1 text-xs font-extrabold rounded bg-gradient-to-r from-[#1f6feb] to-[#388bfd] hover:from-[#388bfd] hover:to-[#58a6ff] text-white border border-white/20 shadow transition flex items-center gap-1.5" title="Descargar archivo Standard MIDI (.mid)">
+            <span>⬇</span><span>Descargar MIDI (.mid)</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Carril horizontal de tarjetas de la bandeja -->
+      <div id="trayLaneWrap" class="overflow-x-auto pb-1">
+        <div id="trayLane" class="flex items-stretch gap-2 min-h-[76px]">
+          <!-- Tarjetas o placeholder -->
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      /* =====================================================================
+         1. DATASET PRECARGADO EXACTO (acordes_29_diatonico_C_major.csv)
+      ===================================================================== */
+      const PRELOADED_29 = [
+        {"indice":1,"grado":"vi","cifrado":"Am","familia":"Tríada menor","tus_intervalos":"b3(C), 5(E)","faltan_para_completar":"Falta 1: 1","extra_count":1,"diatonico":"si","notas_acorde":"A C E"},
+        {"indice":2,"grado":"I","cifrado":"C","familia":"Tríada mayor","tus_intervalos":"1(C), 3(E)","faltan_para_completar":"Falta 1: 5","extra_count":1,"diatonico":"si","notas_acorde":"C E G"},
+        {"indice":3,"grado":"vi7","cifrado":"Am7","familia":"Séptima menor","tus_intervalos":"b3(C), 5(E)","faltan_para_completar":"Faltan 2: 1, b7","extra_count":2,"diatonico":"si","notas_acorde":"A C E G"},
+        {"indice":4,"grado":"viadd11","cifrado":"Amadd11","familia":"Add / Color","tus_intervalos":"b3(C), 5(E)","faltan_para_completar":"Faltan 2: 1, 11","extra_count":2,"diatonico":"si","notas_acorde":"A C D E"},
+        {"indice":5,"grado":"viadd9","cifrado":"Amadd9","familia":"Add / Color","tus_intervalos":"b3(C), 5(E)","faltan_para_completar":"Faltan 2: 1, 9","extra_count":2,"diatonico":"si","notas_acorde":"A B C E"},
+        {"indice":6,"grado":"I6","cifrado":"C6","familia":"Sexta","tus_intervalos":"1(C), 3(E)","faltan_para_completar":"Faltan 2: 5, 6","extra_count":2,"diatonico":"si","notas_acorde":"C E G A"},
+        {"indice":7,"grado":"Iadd11","cifrado":"Cadd11","familia":"Add / Color","tus_intervalos":"1(C), 3(E)","faltan_para_completar":"Faltan 2: 11, 5","extra_count":2,"diatonico":"si","notas_acorde":"C E F G"},
+        {"indice":8,"grado":"Iadd9","cifrado":"Cadd9","familia":"Add / Color","tus_intervalos":"1(C), 3(E)","faltan_para_completar":"Faltan 2: 9, 5","extra_count":2,"diatonico":"si","notas_acorde":"C D E G"},
+        {"indice":9,"grado":"Imaj7","cifrado":"Cmaj7","familia":"Séptima mayor","tus_intervalos":"1(C), 3(E)","faltan_para_completar":"Faltan 2: 5, 7","extra_count":2,"diatonico":"si","notas_acorde":"C E G B"},
+        {"indice":10,"grado":"IVmaj7","cifrado":"Fmaj7","familia":"Séptima mayor","tus_intervalos":"5(C), 7(E)","faltan_para_completar":"Faltan 2: 1, 3","extra_count":2,"diatonico":"si","notas_acorde":"F A C E"},
+        {"indice":11,"grado":"vi7(11)","cifrado":"Am7(11)","familia":"Extendido 11","tus_intervalos":"b3(C), 5(E)","faltan_para_completar":"Faltan 3: 1, 11, b7","extra_count":3,"diatonico":"si","notas_acorde":"A C D E G"},
+        {"indice":12,"grado":"vi9","cifrado":"Am9","familia":"Extendido 9","tus_intervalos":"b3(C), 5(E)","faltan_para_completar":"Faltan 3: 1, 9, b7","extra_count":3,"diatonico":"si","notas_acorde":"A B C E G"},
+        {"indice":13,"grado":"I6/9","cifrado":"C6/9","familia":"Sexta / 9","tus_intervalos":"1(C), 3(E)","faltan_para_completar":"Faltan 3: 9, 5, 6","extra_count":3,"diatonico":"si","notas_acorde":"C D E G A"},
+        {"indice":14,"grado":"Imaj7(13)","cifrado":"Cmaj7(13)","familia":"Extendido 13","tus_intervalos":"1(C), 3(E)","faltan_para_completar":"Faltan 3: 5, 13, 7","extra_count":3,"diatonico":"si","notas_acorde":"C E G A B"},
+        {"indice":15,"grado":"Imaj9","cifrado":"Cmaj9","familia":"Extendido 9","tus_intervalos":"1(C), 3(E)","faltan_para_completar":"Faltan 3: 9, 5, 7","extra_count":3,"diatonico":"si","notas_acorde":"C D E G B"},
+        {"indice":16,"grado":"II9sus4","cifrado":"D9sus4","familia":"Dominante sus","tus_intervalos":"9(E), b7(C)","faltan_para_completar":"Faltan 3: 1, 4, 5","extra_count":3,"diatonico":"si","notas_acorde":"D E G A C"},
+        {"indice":17,"grado":"ii9","cifrado":"Dm9","familia":"Extendido 9","tus_intervalos":"9(E), b7(C)","faltan_para_completar":"Faltan 3: 1, b3, 5","extra_count":3,"diatonico":"si","notas_acorde":"D E F A C"},
+        {"indice":18,"grado":"IVmaj7#11","cifrado":"Fmaj7#11","familia":"Lidio / #11","tus_intervalos":"5(C), 7(E)","faltan_para_completar":"Faltan 3: 1, 3, #11","extra_count":3,"diatonico":"si","notas_acorde":"F A B C E"},
+        {"indice":19,"grado":"IVmaj7(13)","cifrado":"Fmaj7(13)","familia":"Extendido 13","tus_intervalos":"5(C), 7(E)","faltan_para_completar":"Faltan 3: 1, 3, 13","extra_count":3,"diatonico":"si","notas_acorde":"F A C D E"},
+        {"indice":20,"grado":"IVmaj9","cifrado":"Fmaj9","familia":"Extendido 9","tus_intervalos":"5(C), 7(E)","faltan_para_completar":"Faltan 3: 1, 9, 3","extra_count":3,"diatonico":"si","notas_acorde":"F G A C E"},
+        {"indice":21,"grado":"vi11","cifrado":"Am11","familia":"Extendido 11","tus_intervalos":"b3(C), 5(E)","faltan_para_completar":"Faltan 4: 1, 9, 11, b7","extra_count":4,"diatonico":"si","notas_acorde":"A B C D E G"},
+        {"indice":22,"grado":"Imaj13","cifrado":"Cmaj13","familia":"Extendido 13","tus_intervalos":"1(C), 3(E)","faltan_para_completar":"Faltan 4: 9, 5, 13, 7","extra_count":4,"diatonico":"si","notas_acorde":"C D E G A B"},
+        {"indice":23,"grado":"II13sus4","cifrado":"D13sus4","familia":"Dominante sus","tus_intervalos":"9(E), b7(C)","faltan_para_completar":"Faltan 4: 1, 4, 5, 13","extra_count":4,"diatonico":"si","notas_acorde":"D E G A B C"},
+        {"indice":24,"grado":"ii11","cifrado":"Dm11","familia":"Extendido 11","tus_intervalos":"9(E), b7(C)","faltan_para_completar":"Faltan 4: 1, b3, 11, 5","extra_count":4,"diatonico":"si","notas_acorde":"D E F G A C"},
+        {"indice":25,"grado":"ii13","cifrado":"Dm13","familia":"Extendido 13","tus_intervalos":"9(E), b7(C)","faltan_para_completar":"Faltan 4: 1, b3, 5, 13","extra_count":4,"diatonico":"si","notas_acorde":"D E F A B C"},
+        {"indice":26,"grado":"IVmaj13","cifrado":"Fmaj13","familia":"Extendido 13","tus_intervalos":"5(C), 7(E)","faltan_para_completar":"Faltan 4: 1, 9, 3, 13","extra_count":4,"diatonico":"si","notas_acorde":"F G A C D E"},
+        {"indice":27,"grado":"IVmaj9#11","cifrado":"Fmaj9#11","familia":"Lidio / #11","tus_intervalos":"5(C), 7(E)","faltan_para_completar":"Faltan 4: 1, 9, 3, #11","extra_count":4,"diatonico":"si","notas_acorde":"F G A B C E"},
+        {"indice":28,"grado":"V13sus4","cifrado":"G13sus4","familia":"Dominante sus","tus_intervalos":"4(C), 13(E)","faltan_para_completar":"Faltan 4: 1, 9, 5, b7","extra_count":4,"diatonico":"si","notas_acorde":"G A C D E F"},
+        {"indice":29,"grado":"IVmaj13#11","cifrado":"Fmaj13#11","familia":"Lidio 13","tus_intervalos":"5(C), 7(E)","faltan_para_completar":"Faltan 5: 1, 9, 3, #11, 13","extra_count":5,"diatonico":"si","notas_acorde":"F G A B C D E"}
+      ];
+
+      /* =====================================================================
+         2. CONSTANTES DE TEORÍA MUSICAL Y COLORES (REGLA EXACTA)
+      ===================================================================== */
+      const NOTE_TO_SEMI = {
+        C: 0, "C#": 1, Db: 1, D: 2, "D#": 3, Eb: 3, E: 4, Fb: 4, "E#": 5,
+        F: 5, "F#": 6, Gb: 6, G: 7, "G#": 8, Ab: 8, A: 9, "A#": 10, Bb: 10,
+        B: 11, Cb: 11, "B#": 0
+      };
+
+      const BASE_COLORS = {
+        C: { h: 202, s: 76, l: 43, name: "C (Do)" },
+        D: { h: 27,  s: 86, l: 46, name: "D (Re)" },
+        E: { h: 348, s: 75, l: 47, name: "E (Mi)" },
+        F: { h: 146, s: 64, l: 36, name: "F (Fa)" },
+        G: { h: 258, s: 66, l: 51, name: "G (Sol)" },
+        A: { h: 312, s: 62, l: 45, name: "A (La)" },
+        B: { h: 46,  s: 85, l: 43, name: "B (Si)" }
+      };
+
+      const LETTER_ORDER_CB = { C: 0, D: 1, E: 2, F: 3, G: 4, A: 5, B: 6 };
+      const LETTER_ORDER_AG = { A: 0, B: 1, C: 2, D: 3, E: 4, F: 5, G: 6 };
+      const ACC_ORDER = { b: 0, "": 1, "#": 2 };
+
+      function parseRootAndAcc(cifrado) {
+        const clean = String(cifrado || "C").trim().split("/")[0];
+        const m = clean.match(/^([A-G])([#b]?)/);
+        if (!m) return { letter: "C", acc: "", root: "C", semi: 0 };
+        const letter = m[1];
+        const acc = m[2] || "";
+        const root = letter + acc;
+        const semi = NOTE_TO_SEMI[root] ?? NOTE_TO_SEMI[letter] ?? 0;
+        return { letter, acc, root, semi };
+      }
+
+      function getChordColors(cifrado) {
+        const { letter, acc, root, semi } = parseRootAndAcc(cifrado);
+        const base = BASE_COLORS[letter] || BASE_COLORS.C;
+        let h = base.h;
+        let s = base.s;
+        let l = base.l;
+        let accClass = "acc-nat";
+
+        if (acc === "#") {
+          l = Math.min(76, base.l + 19);
+          s = Math.max(42, base.s - 4);
+          accClass = "acc-sharp";
+        } else if (acc === "b") {
+          l = Math.max(18, base.l - 16);
+          s = Math.min(95, base.s + 5);
+          accClass = "acc-flat";
+        }
+
+        const isLightText = l <= 58;
+        return {
+          bg: `hsl(${h}, ${s}%, ${l}%)`,
+          bgHover: `hsl(${h}, ${s}%, ${Math.min(82, l + 5)}%)`,
+          textClass: isLightText ? "text-light-ink" : "text-dark-ink",
+          isLightText,
+          accClass,
+          letter,
+          acc,
+          root,
+          semi,
+          h, s, l
+        };
+      }
+
+      function parseMatchedPitchClasses(tusIntervalos) {
+        const set = new Set();
+        const re = /\(([A-G][#b]?)\)/g;
+        let m;
+        while ((m = re.exec(String(tusIntervalos || ""))) !== null) {
+          const semi = NOTE_TO_SEMI[m[1]];
+          if (semi !== undefined) set.add(semi);
+        }
+        return set;
+      }
+
+      /* =====================================================================
+         3. ESTADO GLOBAL DE LA APLICACIÓN
+      ===================================================================== */
+      const state = {
+        allChords: [],
+        filteredChords: [],
+        datasetName: "acordes_29_diatonico_C_major.csv",
+        zoom: 162,
+        groupBySections: true,
+        collapsedGroups: new Set(),
+        tray: [],
+        trayNextId: 1,
+        isPlayingTray: false,
+        playingTrayIndex: -1,
+        playTimers: [],
+        dragSrcIdx: null,
+        pianoCollapsed: false,
+        trayCollapsed: false,
+        lastInspectedChord: null
+      };
+
+      /* =====================================================================
+         4. MOTOR DE AUDIO (TONE.JS + RESPALDO NATIVO WEB AUDIO API)
+      ===================================================================== */
+      const AudioEngine = {
+        mode: "idle", // "tone" | "native" | "idle"
+        toneSynth: null,
+        toneReverb: null,
+        toneFilter: null,
+        toneGain: null,
+        nativeCtx: null,
+        nativeMaster: null,
+        activeNativeNodes: [],
+        currentTimbre: "rhodes",
+
+        updateBadge(text, color) {
+          const dot = document.getElementById("audioDot");
+          const label = document.getElementById("audioStatusText");
+          if (dot) dot.style.backgroundColor = color;
+          if (label) label.textContent = text;
+        },
+
+        getVolumeNorm() {
+          const el = document.getElementById("volumeSlider");
+          return el ? Number(el.value) / 100 : 0.72;
+        },
+
+        async ensureReady() {
+          if (this.mode === "tone" && window.Tone) {
+            if (Tone.context.state !== "running") await Tone.start();
+            return true;
+          }
+          if (this.mode === "native" && this.nativeCtx) {
+            if (this.nativeCtx.state !== "running") await this.nativeCtx.resume();
+            return true;
+          }
+
+          if (window.Tone && typeof window.Tone.PolySynth === "function") {
+            try {
+              await Tone.start();
+              this.toneGain = new Tone.Gain(this.getVolumeNorm() * 0.55).toDestination();
+              this.toneFilter = new Tone.Filter(2600, "lowpass").connect(this.toneGain);
+              this.toneReverb = new Tone.Reverb({ decay: 2.2, wet: 0.24 }).connect(this.toneFilter);
+              this.buildToneSynth(this.currentTimbre);
+              this.mode = "tone";
+              this.updateBadge("Tone.js activo", "#2ea043");
+              return true;
+            } catch (e) {
+              console.warn("Tone.js no disponible, usando Web Audio API:", e);
+            }
+          }
+
+          try {
+            const Ctx = window.AudioContext || window.webkitAudioContext;
+            this.nativeCtx = new Ctx();
+            if (this.nativeCtx.state !== "running") await this.nativeCtx.resume();
+            this.nativeMaster = this.nativeCtx.createGain();
+            this.nativeMaster.gain.value = this.getVolumeNorm() * 0.42;
+            this.nativeMaster.connect(this.nativeCtx.destination);
+            this.mode = "native";
+            this.updateBadge("Web Audio activo", "#58a6ff");
+            return true;
+          } catch (e) {
+            this.updateBadge("Audio bloqueado", "#da3633");
+            return false;
+          }
+        },
+
+        buildToneSynth(timbre) {
+          this.currentTimbre = timbre;
+          if (!window.Tone || !this.toneReverb) return;
+          if (this.toneSynth) {
+            try { this.toneSynth.releaseAll(); this.toneSynth.dispose(); } catch (_) {}
+          }
+          const presets = {
+            rhodes: {
+              oscillator: { type: "triangle" },
+              envelope: { attack: 0.015, decay: 0.65, sustain: 0.32, release: 1.1 }
+            },
+            pad: {
+              oscillator: { type: "sawtooth" },
+              envelope: { attack: 0.28, decay: 0.8, sustain: 0.65, release: 1.6 }
+            },
+            piano: {
+              oscillator: { type: "sine" },
+              envelope: { attack: 0.008, decay: 0.45, sustain: 0.14, release: 0.9 }
+            },
+            organ: {
+              oscillator: { type: "square" },
+              envelope: { attack: 0.02, decay: 0.1, sustain: 0.82, release: 0.35 }
+            }
+          };
+          const cfg = presets[timbre] || presets.rhodes;
+          this.toneSynth = new Tone.PolySynth(Tone.Synth, cfg).connect(this.toneReverb);
+          if (this.toneFilter) {
+            this.toneFilter.frequency.value = timbre === "pad" ? 1300 : timbre === "organ" ? 1800 : 2800;
+          }
+        },
+
+        setTimbre(timbre) {
+          this.currentTimbre = timbre;
+          if (this.mode === "tone") this.buildToneSynth(timbre);
+        },
+
+        setVolume(norm) {
+          if (this.mode === "tone" && this.toneGain) {
+            this.toneGain.gain.rampTo(norm * 0.55, 0.05);
+          } else if (this.mode === "native" && this.nativeMaster && this.nativeCtx) {
+            this.nativeMaster.gain.setTargetAtTime(norm * 0.42, this.nativeCtx.currentTime, 0.03);
+          }
+        },
+
+        stopAll() {
+          if (this.mode === "tone" && this.toneSynth) {
+            try { this.toneSynth.releaseAll(); } catch (_) {}
+          }
+          if (this.nativeCtx) {
+            const now = this.nativeCtx.currentTime;
+            while (this.activeNativeNodes.length) {
+              const { osc, gain } = this.activeNativeNodes.pop();
+              try {
+                gain.gain.cancelScheduledValues(now);
+                gain.gain.setTargetAtTime(0.0001, now, 0.03);
+                osc.stop(now + 0.12);
+              } catch (_) {}
+            }
+          }
+        },
+
+        midiToFreq(midi) {
+          return 440 * Math.pow(2, (midi - 69) / 12);
+        },
+
+        async playMidiNotes(midiNotes, durationSec = 1.4, arpeggio = false) {
+          if (!midiNotes || !midiNotes.length) return;
+          const ok = await this.ensureReady();
+          if (!ok) return;
+
+          const stagger = arpeggio ? 0.055 : 0;
+          const hold = Math.max(0.25, durationSec);
+
+          if (this.mode === "tone" && this.toneSynth) {
+            const now = Tone.now();
+            midiNotes.forEach((m, idx) => {
+              const freq = this.midiToFreq(m);
+              this.toneSynth.triggerAttackRelease(freq, hold, now + idx * stagger, 0.62);
+            });
+            return;
+          }
+
+          if (this.mode === "native" && this.nativeCtx && this.nativeMaster) {
+            const now = this.nativeCtx.currentTime;
+            const waveMap = { rhodes: "triangle", pad: "sawtooth", piano: "sine", organ: "square" };
+            const wave = waveMap[this.currentTimbre] || "triangle";
+
+            midiNotes.forEach((m, idx) => {
+              const start = now + idx * stagger;
+              const osc = this.nativeCtx.createOscillator();
+              const filter = this.nativeCtx.createBiquadFilter();
+              const gain = this.nativeCtx.createGain();
+              osc.type = wave;
+              osc.frequency.setValueAtTime(this.midiToFreq(m), start);
+
+              filter.type = "lowpass";
+              filter.frequency.setValueAtTime(this.currentTimbre === "pad" ? 1100 : 2200, start);
+
+              const perNoteVol = Math.min(0.28, 0.9 / Math.max(2, midiNotes.length));
+              gain.gain.setValueAtTime(0.0001, start);
+              gain.gain.linearRampToValueAtTime(perNoteVol, start + (this.currentTimbre === "pad" ? 0.22 : 0.018));
+              gain.gain.exponentialRampToValueAtTime(Math.max(0.0005, perNoteVol * 0.45), start + Math.min(hold * 0.65, 0.7));
+              gain.gain.exponentialRampToValueAtTime(0.0001, start + hold + 0.25);
+
+              osc.connect(filter);
+              filter.connect(gain);
+              gain.connect(this.nativeMaster);
+              osc.start(start);
+              osc.stop(start + hold + 0.3);
+              this.activeNativeNodes.push({ osc, gain });
+            });
+          }
+        }
+      };
+
+      /* =====================================================================
+         5. CONVERSIÓN DE ACORDE A NOTAS MIDI (VOICING CERRADO / ABIERTO)
+      ===================================================================== */
+      function computeChordMidiNotes(chord, voicing = null, baseOctave = null) {
+        const useVoicing = voicing || document.getElementById("voicingSelect").value || "closed";
+        const useOct = baseOctave !== null ? baseOctave : Number(document.getElementById("octaveSelect").value || 3);
+        const rawNotes = String(chord.notas_acorde || "")
+          .split(/[\s,;]+/)
+          .map(s => s.trim())
+          .filter(Boolean);
+
+        const rootInfo = parseRootAndAcc(chord.cifrado);
+        let pitchClasses = rawNotes
+          .map(n => NOTE_TO_SEMI[n])
+          .filter(v => v !== undefined);
+
+        if (!pitchClasses.length) pitchClasses = [rootInfo.semi];
+
+        // Asegurar que la fundamental esté al inicio si aparece
+        const rootIdx = pitchClasses.indexOf(rootInfo.semi);
+        if (rootIdx > 0) {
+          pitchClasses = [
+            ...pitchClasses.slice(rootIdx),
+            ...pitchClasses.slice(0, rootIdx)
+          ];
+        }
+
+        // Deduplicar manteniendo orden
+        const unique = [];
+        for (const pc of pitchClasses) {
+          if (!unique.includes(pc)) unique.push(pc);
+        }
+
+        const startMidi = (useOct + 1) * 12 + unique[0];
+        const midi = [startMidi];
+        let prev = startMidi;
+        for (let i = 1; i < unique.length; i++) {
+          let candidate = (useOct + 1) * 12 + unique[i];
+          while (candidate <= prev) candidate += 12;
+          midi.push(candidate);
+          prev = candidate;
+        }
+
+        if (useVoicing === "open" && midi.length >= 4) {
+          midi[0] = Math.max(36, midi[0] - 12);
+          for (let i = 1; i < midi.length; i++) {
+            while (midi[i] > 76) midi[i] -= 12;
+            while (midi[i] <= midi[i - 1]) midi[i] += 12;
+          }
+        }
+
+        return midi
+          .map(n => Math.max(0, Math.min(127, Math.round(n))))
+          .filter((n, idx, arr) => arr.indexOf(n) === idx)
+          .sort((a, b) => a - b);
+      }
+
+      /* =====================================================================
+         6. PARSER CSV ROBUSTO (BOM, CRLF, COMILLAS, AUTO-DELIMITADOR)
+      ===================================================================== */
+      function detectDelimiter(headerLine) {
+        const counts = {
+          ",": (headerLine.match(/,/g) || []).length,
+          ";": (headerLine.match(/;/g) || []).length,
+          "\t": (headerLine.match(/\t/g) || []).length
+        };
+        if (counts[";"] > counts[","] && counts[";"] >= counts["\t"]) return ";";
+        if (counts["\t"] > counts[","] && counts["\t"] > counts[";"]) return "\t";
+        return ",";
+      }
+
+      function parseCsvLine(line, delimiter) {
+        const result = [];
+        let cur = "";
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i++) {
+          const ch = line[i];
+          if (ch === '"') {
+            if (inQuotes && line[i + 1] === '"') {
+              cur += '"';
+              i++;
+            } else {
+              inQuotes = !inQuotes;
+            }
+          } else if (ch === delimiter && !inQuotes) {
+            result.push(cur.trim());
+            cur = "";
+          } else {
+            cur += ch;
+          }
+        }
+        result.push(cur.trim());
+        return result;
+      }
+
+      function parseCsvText(text) {
+        const clean = String(text || "").replace(/^\uFEFF/, "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        const lines = clean.split("\n").filter(l => l.trim().length > 0);
+        if (lines.length < 2) return [];
+
+        const delim = detectDelimiter(lines[0]);
+        const headers = parseCsvLine(lines[0], delim).map(h => h.toLowerCase().trim());
+
+        const findIdx = (names, fallback) => {
+          for (const name of names) {
+            const i = headers.indexOf(name);
+            if (i !== -1) return i;
+          }
+          return fallback;
+        };
+
+        const idxMap = {
+          indice: findIdx(["indice", "index", "id", "#"], -1),
+          grado: findIdx(["grado", "degree", "roman"], -1),
+          cifrado: findIdx(["cifrado", "chord", "acorde", "name", "symbol"], 0),
+          familia: findIdx(["familia", "family", "tipo", "type"], -1),
+          tus_intervalos: findIdx(["tus_intervalos", "intervalos", "intervals"], -1),
+          faltan_para_completar: findIdx(["faltan_para_completar", "faltan", "missing"], -1),
+          extra_count: findIdx(["extra_count", "extra", "extras"], -1),
+          diatonico: findIdx(["diatonico", "diatónico", "diatonic"], -1),
+          notas_acorde: findIdx(["notas_acorde", "notas", "notes"], -1)
+        };
+
+        const chords = [];
+        for (let r = 1; r < lines.length; r++) {
+          const cols = parseCsvLine(lines[r], delim);
+          const cifrado = idxMap.cifrado >= 0 ? (cols[idxMap.cifrado] || "") : "";
+          if (!cifrado) continue;
+          const extraRaw = idxMap.extra_count >= 0 ? cols[idxMap.extra_count] : "0";
+          chords.push({
+            indice: idxMap.indice >= 0 ? (Number(cols[idxMap.indice]) || r) : r,
+            grado: idxMap.grado >= 0 ? (cols[idxMap.grado] || "") : "",
+            cifrado,
+            familia: idxMap.familia >= 0 ? (cols[idxMap.familia] || "General") : "General",
+            tus_intervalos: idxMap.tus_intervalos >= 0 ? (cols[idxMap.tus_intervalos] || "") : "",
+            faltan_para_completar: idxMap.faltan_para_completar >= 0 ? (cols[idxMap.faltan_para_completar] || "") : "",
+            extra_count: Number.isFinite(Number(extraRaw)) ? Number(extraRaw) : 0,
+            diatonico: idxMap.diatonico >= 0 ? (cols[idxMap.diatonico] || "si") : "si",
+            notas_acorde: idxMap.notas_acorde >= 0 ? (cols[idxMap.notas_acorde] || "") : ""
+          });
+        }
+        return chords;
+      }
+
+      /* =====================================================================
+         7. GENERADORES DE DEMO (120 CROMÁTICOS #/b y 1000)
+      ===================================================================== */
+      const ENHARMONIC_ROOTS = [
+        "C", "C#", "Db", "D", "D#", "Eb", "E", "F", "F#", "Gb", "G", "G#", "Ab", "A", "A#", "Bb", "B"
+      ];
+      const SHARP_SPELL = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+      const FLAT_SPELL = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+
+      const CHORD_TEMPLATES = [
+        { suf: "", grado: "I", fam: "Tríada mayor", iv: [0, 4, 7] },
+        { suf: "m", grado: "i", fam: "Tríada menor", iv: [0, 3, 7] },
+        { suf: "maj7", grado: "Imaj7", fam: "Séptima mayor", iv: [0, 4, 7, 11] },
+        { suf: "m7", grado: "i7", fam: "Séptima menor", iv: [0, 3, 7, 10] },
+        { suf: "7", grado: "V7", fam: "Dominante 7", iv: [0, 4, 7, 10] },
+        { suf: "dim7", grado: "vii°7", fam: "Disminuido", iv: [0, 3, 6, 9] },
+        { suf: "sus4", grado: "Isus4", fam: "Suspendido", iv: [0, 5, 7] },
+        { suf: "6", grado: "I6", fam: "Sexta", iv: [0, 4, 7, 9] },
+        { suf: "maj9", grado: "Imaj9", fam: "Extendido 9", iv: [0, 4, 7, 11, 2] },
+        { suf: "m9", grado: "ii9", fam: "Extendido 9", iv: [0, 3, 7, 10, 2] },
+        { suf: "13", grado: "V13", fam: "Extendido 13", iv: [0, 4, 7, 10, 2, 9] },
+        { suf: "maj7#11", grado: "IVmaj7#11", fam: "Lidio / #11", iv: [0, 4, 7, 11, 6] }
+      ];
+
+      function generateDemoChords(count) {
+        const list = [];
+        let idx = 1;
+        for (let i = 0; i < count; i++) {
+          const root = ENHARMONIC_ROOTS[i % ENHARMONIC_ROOTS.length];
+          const tpl = CHORD_TEMPLATES[Math.floor(i / ENHARMONIC_ROOTS.length) % CHORD_TEMPLATES.length];
+          const semi = NOTE_TO_SEMI[root];
+          const spell = root.includes("b") ? FLAT_SPELL : SHARP_SPELL;
+          const notes = tpl.iv.map(step => spell[(semi + step) % 12]).join(" ");
+          const extra = Math.max(0, tpl.iv.length - 2);
+          list.push({
+            indice: idx++,
+            grado: tpl.grado,
+            cifrado: root + tpl.suf,
+            familia: tpl.fam,
+            tus_intervalos: `1(${root}), ${tpl.suf.includes("m") && !tpl.suf.startsWith("maj") ? "b3" : "3"}(${spell[(semi + (tpl.iv[1] || 4)) % 12]})`,
+            faltan_para_completar: extra > 0 ? `Demo · ${extra} notas extra` : "Completo",
+            extra_count: extra,
+            diatonico: root.length === 1 ? "si" : "no",
+            notas_acorde: notes
+          });
+        }
+        return list;
+      }
+
+      /* =====================================================================
+         8. EXPORTACIÓN STANDARD MIDI (.MID) PURA EN JAVASCRIPT
+      ===================================================================== */
+      function encodeVLQ(value) {
+        let buffer = value & 0x7f;
+        const bytes = [];
+        while ((value >>= 7) > 0) {
+          buffer <<= 8;
+          buffer |= (value & 0x7f) | 0x80;
+        }
+        while (true) {
+          bytes.push(buffer & 0xff);
+          if (buffer & 0x80) buffer >>= 8;
+          else break;
+        }
+        return bytes;
+      }
+
+      function writeInt32(arr, val) {
+        arr.push((val >> 24) & 0xff, (val >> 16) & 0xff, (val >> 8) & 0xff, val & 0xff);
+      }
+
+      function writeInt16(arr, val) {
+        arr.push((val >> 8) & 0xff, val & 0xff);
+      }
+
+      function exportTrayToMidi() {
+        if (!state.tray.length) {
+          showToast("La bandeja está vacía. Haz clic en ► en algún acorde.");
+          return;
+        }
+
+        const bpm = Math.max(40, Math.min(240, Number(document.getElementById("bpmInput").value) || 100));
+        const ppq = 480;
+        const track = [];
+
+        // Track name meta-event
+        const trackName = `Progresion ${state.tray.length} acordes`;
+        track.push(0x00, 0xff, 0x03, trackName.length);
+        for (let i = 0; i < trackName.length; i++) track.push(trackName.charCodeAt(i) & 0x7f);
+
+        // Time signature 4/4
+        track.push(0x00, 0xff, 0x58, 0x04, 0x04, 0x02, 0x18, 0x08);
+
+        // Tempo meta-event
+        const mpq = Math.round(60000000 / bpm);
+        track.push(0x00, 0xff, 0x51, 0x03, (mpq >> 16) & 0xff, (mpq >> 8) & 0xff, mpq & 0xff);
+
+        let totalBeats = 0;
+        state.tray.forEach(item => {
+          const beats = Number(item.beats) || 4;
+          totalBeats += beats;
+          const durationTicks = Math.round(beats * ppq);
+          const midiNotes = computeChordMidiNotes(item.chord);
+
+          // Note On (delta 0)
+          midiNotes.forEach(note => {
+            track.push(0x00, 0x90, note, 88);
+          });
+
+          // Note Off (primera nota con delta = durationTicks, resto 0)
+          midiNotes.forEach((note, idx) => {
+            const delta = idx === 0 ? encodeVLQ(durationTicks) : [0x00];
+            track.push(...delta, 0x80, note, 0x00);
+          });
+        });
+
+        // End of Track
+        track.push(0x00, 0xff, 0x2f, 0x00);
+
+        // Header MThd + MTrk
+        const header = [0x4d, 0x54, 0x68, 0x64];
+        writeInt32(header, 6);
+        writeInt16(header, 0); // Format 0
+        writeInt16(header, 1); // 1 track
+        writeInt16(header, ppq);
+
+        const trackHeader = [0x4d, 0x54, 0x72, 0x6b];
+        writeInt32(trackHeader, track.length);
+
+        const bytes = new Uint8Array([...header, ...trackHeader, ...track]);
+        const blob = new Blob([bytes], { type: "audio/midi" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "progresion_acordes.mid";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+        const bars = (totalBeats / 4).toFixed(totalBeats % 4 === 0 ? 0 : 1);
+        showToast(`MIDI descargado: ${state.tray.length} acordes · ${bars} compases · ${bpm} BPM`);
+      }
+
+      /* =====================================================================
+         9. UTILIDADES UI: TOAST, COPIADO, TOOLTIP, PIANO ROLL
+      ===================================================================== */
+      function showToast(msg) {
+        const box = document.getElementById("toastBox");
+        const el = document.createElement("div");
+        el.className = "toast-item";
+        el.textContent = msg;
+        box.appendChild(el);
+        setTimeout(() => {
+          el.style.opacity = "0";
+          el.style.transition = "opacity 0.25s ease";
+          setTimeout(() => el.remove(), 260);
+        }, 2800);
+      }
+
+      function copyToClipboard(text) {
+        if (navigator.clipboard && window.isSecureContext) {
+          navigator.clipboard.writeText(text).then(() => showToast("Progresión copiada al portapapeles")).catch(() => fallbackCopy(text));
+        } else {
+          fallbackCopy(text);
+        }
+      }
+
+      function fallbackCopy(text) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+          showToast("Progresión copiada al portapapeles");
+        } catch (_) {
+          showToast("No se pudo copiar automáticamente");
+        }
+        ta.remove();
+      }
+
+      function showTooltip(chord, e) {
+        const tip = document.getElementById("chordTooltip");
+        const c = getChordColors(chord.cifrado);
+        tip.innerHTML = `
+          <div class="flex items-center justify-between gap-2 mb-1.5">
+            <span class="px-2 py-0.5 rounded font-extrabold text-sm ${c.textClass}" style="background:${c.bg}">${chord.cifrado}</span>
+            <span class="text-xs font-mono-tech text-[#c9d1d9]">${chord.grado || "—"}</span>
+          </div>
+          <div class="text-[11px] text-[#e6edf3] font-semibold mb-1">${chord.familia || "General"}</div>
+          <div class="text-[11px] font-mono-tech text-[#79c0ff] mb-1">Notas: ${chord.notas_acorde || "—"}</div>
+          ${chord.tus_intervalos ? `<div class="text-[10px] font-mono-tech text-[#f59e0b]">Tus intervalos: ${chord.tus_intervalos}</div>` : ""}
+          ${chord.faltan_para_completar ? `<div class="text-[10px] text-[#8b949e] mt-0.5">${chord.faltan_para_completar}</div>` : ""}
+          <div class="flex items-center gap-2 mt-1.5 pt-1.5 border-t border-[#30363d] text-[10px] text-[#8b949e]">
+            <span>Extra: <b class="text-white">${chord.extra_count}</b></span>
+            <span>Diatónico: <b class="text-white">${chord.diatonico}</b></span>
+            <span class="ml-auto">#${chord.indice}</span>
+          </div>
+        `;
+        tip.style.display = "block";
+        moveTooltip(e);
+      }
+
+      function moveTooltip(e) {
+        const tip = document.getElementById("chordTooltip");
+        if (tip.style.display === "none") return;
+        const pad = 14;
+        let x = e.clientX + pad;
+        let y = e.clientY + pad;
+        const rect = tip.getBoundingClientRect();
+        if (x + rect.width > window.innerWidth - 10) x = e.clientX - rect.width - pad;
+        if (y + rect.height > window.innerHeight - 10) y = e.clientY - rect.height - pad;
+        tip.style.left = Math.max(6, x) + "px";
+        tip.style.top = Math.max(6, y) + "px";
+      }
+
+      function hideTooltip() {
+        document.getElementById("chordTooltip").style.display = "none";
+      }
+
+      // Renderizar Mini Piano Roll (2 octavas C→B)
+      function buildPianoKeys(activeMidiSet = new Set(), matchedPcSet = new Set(), activeColor = "#3b82f6") {
+        const wrap = document.getElementById("pianoKeysWrap");
+        wrap.innerHTML = "";
+        const whiteDef = [
+          { semi: 0, label: "C", blackSemi: 1 },
+          { semi: 2, label: "D", blackSemi: 3 },
+          { semi: 4, label: "E", blackSemi: null },
+          { semi: 5, label: "F", blackSemi: 6 },
+          { semi: 7, label: "G", blackSemi: 8 },
+          { semi: 9, label: "A", blackSemi: 10 },
+          { semi: 11, label: "B", blackSemi: null }
+        ];
+        for (let oct = 0; oct < 2; oct++) {
+          whiteDef.forEach(w => {
+            const pc = w.semi;
+            const isAct = activeMidiSet.has(pc);
+            const isMat = matchedPcSet.has(pc);
+            const wk = document.createElement("div");
+            wk.className = "piano-white" + (isAct ? " piano-key-active" : "") + (isMat ? " piano-key-matched" : "");
+            if (isAct) wk.style.background = activeColor;
+            wk.textContent = oct === 0 && w.label === "C" ? "C" : "";
+
+            if (w.blackSemi !== null) {
+              const bpc = w.blackSemi;
+              const bAct = activeMidiSet.has(bpc);
+              const bMat = matchedPcSet.has(bpc);
+              const bk = document.createElement("div");
+              bk.className = "piano-black" + (bAct ? " piano-key-active" : "") + (bMat ? " piano-key-matched" : "");
+              if (bAct) bk.style.background = activeColor;
+              wk.appendChild(bk);
+            }
+            wrap.appendChild(wk);
+          });
+        }
+      }
+
+      function inspectChord(chord) {
+        if (!chord) return;
+        state.lastInspectedChord = chord;
+        const c = getChordColors(chord.cifrado);
+        const pcs = new Set(
+          String(chord.notas_acorde || "")
+            .split(/[\s,;]+/)
+            .map(n => NOTE_TO_SEMI[n.trim()])
+            .filter(v => v !== undefined)
+        );
+        const matched = parseMatchedPitchClasses(chord.tus_intervalos);
+        document.getElementById("inspChordName").innerHTML =
+          `<span class="px-1.5 py-0.5 rounded mr-1.5 ${c.textClass}" style="background:${c.bg}">${chord.cifrado}</span>` +
+          `<span class="text-xs font-mono-tech text-[#8b949e]">${chord.grado || ""}</span>`;
+        document.getElementById("inspChordMeta").textContent =
+          `Notas: ${chord.notas_acorde || "—"} · ${chord.tus_intervalos || "—"}`;
+        buildPianoKeys(pcs, matched, c.bg);
+      }
+
+      /* =====================================================================
+         10. LEYENDA, FILTROS Y RENDERIZADO DE LA CUADRÍCULA
+      ===================================================================== */
+      function renderLegend() {
+        const box = document.getElementById("colorLegend");
+        const activeRoot = document.getElementById("filterRoot").value;
+        box.innerHTML = "";
+
+        // Conteo por letra sobre todo el dataset actual
+        const counts = {};
+        state.allChords.forEach(ch => {
+          const l = parseRootAndAcc(ch.cifrado).letter;
+          counts[l] = (counts[l] || 0) + 1;
+        });
+
+        const allBtn = document.createElement("button");
+        allBtn.className = `px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition ${
+          activeRoot === "all"
+            ? "bg-[#2b3140] border-white text-white"
+            : "bg-[#171a23] border-[#2b3140] text-[#94a3b8] hover:text-white"
+        }`;
+        allBtn.textContent = `Todos (${state.allChords.length})`;
+        allBtn.addEventListener("click", () => {
+          document.getElementById("filterRoot").value = "all";
+          applyFiltersAndRender();
+        });
+        box.appendChild(allBtn);
+
+        ["C", "D", "E", "F", "G", "A", "B"].forEach(letter => {
+          const cnt = counts[letter] || 0;
+          if (!cnt && activeRoot !== letter) return;
+          const cfg = BASE_COLORS[letter];
+          const btn = document.createElement("button");
+          const isSel = activeRoot === letter;
+          btn.className = `px-2 py-0.5 rounded-full text-[11px] font-bold border transition flex items-center gap-1 ${
+            isSel ? "border-white ring-1 ring-white scale-105" : "border-white/20 opacity-90 hover:opacity-100"
+          }`;
+          btn.style.background = `hsl(${cfg.h}, ${cfg.s}%, ${cfg.l}%)`;
+          btn.style.color = cfg.l > 58 ? "#0d1117" : "#f8fafc";
+          btn.textContent = `${letter} (${cnt})`;
+          btn.title = `Filtrar por ${cfg.name}`;
+          btn.addEventListener("click", () => {
+            const sel = document.getElementById("filterRoot");
+            sel.value = sel.value === letter ? "all" : letter;
+            applyFiltersAndRender();
+          });
+          box.appendChild(btn);
+        });
+      }
+
+      function populateDynamicFilters() {
+        const famSel = document.getElementById("filterFamily");
+        const extSel = document.getElementById("filterExtra");
+        const diaSel = document.getElementById("filterDiatonic");
+
+        const families = [...new Set(state.allChords.map(c => c.familia).filter(Boolean))].sort();
+        famSel.innerHTML = `<option value="all">Familia: Todas</option>` +
+          families.map(f => `<option value="${f}">${f}</option>`).join("");
+
+        const extras = [...new Set(state.allChords.map(c => c.extra_count))].sort((a, b) => a - b);
+        extSel.innerHTML = `<option value="all">Extra: Todos</option>` +
+          extras.map(e => `<option value="${e}">Extra: ${e}</option>`).join("");
+
+        const dias = [...new Set(state.allChords.map(c => String(c.diatonico || "").toLowerCase()).filter(Boolean))].sort();
+        diaSel.innerHTML = `<option value="all">Diatónico: Todos</option>` +
+          dias.map(d => `<option value="${d}">Diatónico: ${d}</option>`).join("");
+      }
+
+      function applyFiltersAndRender() {
+        const q = document.getElementById("searchInput").value.trim().toLowerCase();
+        document.getElementById("btnClearSearch").classList.toggle("hidden", !q);
+
+        const fRoot = document.getElementById("filterRoot").value;
+        const fAcc = document.getElementById("filterAcc").value;
+        const fFam = document.getElementById("filterFamily").value;
+        const fExt = document.getElementById("filterExtra").value;
+        const fDia = document.getElementById("filterDiatonic").value;
+        const sortBy = document.getElementById("sortBy").value;
+
+        let list = state.allChords.filter(ch => {
+          const info = parseRootAndAcc(ch.cifrado);
+          if (fRoot !== "all" && info.letter !== fRoot) return false;
+          if (fAcc === "nat" && info.acc !== "") return false;
+          if ((fAcc === "#" || fAcc === "b") && info.acc !== fAcc) return false;
+          if (fFam !== "all" && ch.familia !== fFam) return false;
+          if (fExt !== "all" && String(ch.extra_count) !== fExt) return false;
+          if (fDia !== "all" && String(ch.diatonico || "").toLowerCase() !== fDia) return false;
+          if (q) {
+            const hay = `${ch.cifrado} ${ch.grado} ${ch.familia} ${ch.notas_acorde} ${ch.tus_intervalos}`.toLowerCase();
+            if (!hay.includes(q)) return false;
+          }
+          return true;
+        });
+
+        list.sort((a, b) => {
+          const ra = parseRootAndAcc(a.cifrado);
+          const rb = parseRootAndAcc(b.cifrado);
+          if (sortBy === "root_cb") {
+            return (
+              (LETTER_ORDER_CB[ra.letter] ?? 9) - (LETTER_ORDER_CB[rb.letter] ?? 9) ||
+              (ACC_ORDER[ra.acc] ?? 1) - (ACC_ORDER[rb.acc] ?? 1) ||
+              (a.extra_count - b.extra_count) ||
+              (a.indice - b.indice) ||
+              a.cifrado.localeCompare(b.cifrado)
+            );
+          }
+          if (sortBy === "root_ag") {
+            return (
+              (LETTER_ORDER_AG[ra.letter] ?? 9) - (LETTER_ORDER_AG[rb.letter] ?? 9) ||
+              (ACC_ORDER[ra.acc] ?? 1) - (ACC_ORDER[rb.acc] ?? 1) ||
+              (a.extra_count - b.extra_count) ||
+              (a.indice - b.indice) ||
+              a.cifrado.localeCompare(b.cifrado)
+            );
+          }
+          if (sortBy === "familia") {
+            return String(a.familia).localeCompare(String(b.familia)) ||
+              (LETTER_ORDER_CB[ra.letter] ?? 9) - (LETTER_ORDER_CB[rb.letter] ?? 9) ||
+              a.indice - b.indice;
+          }
+          if (sortBy === "grado") {
+            return String(a.grado).localeCompare(String(b.grado)) ||
+              (LETTER_ORDER_CB[ra.letter] ?? 9) - (LETTER_ORDER_CB[rb.letter] ?? 9) ||
+              a.indice - b.indice;
+          }
+          return a.indice - b.indice;
+        });
+
+        state.filteredChords = list;
+        document.getElementById("counterBadge").textContent = `Mostrando ${list.length} / ${state.allChords.length} acordes`;
+        renderLegend();
+        renderGrid();
+      }
+
+      function updateZoomClass(widthPx) {
+        state.zoom = Math.max(42, Math.min(220, Number(widthPx) || 162));
+        const grid = document.getElementById("chordGrid");
+        grid.style.setProperty("--tile-w", state.zoom + "px");
+        grid.style.setProperty("--card-w", state.zoom + "px");
+        const gap = state.zoom <= 52 ? 4 : state.zoom <= 90 ? 6 : 8;
+        grid.style.setProperty("--grid-gap", gap + "px");
+
+        grid.classList.remove("lod-detail", "lod-medium", "lod-compact", "lod-micro");
+        if (state.zoom >= 168) grid.classList.add("lod-detail");
+        else if (state.zoom >= 116) grid.classList.add("lod-medium");
+        else if (state.zoom >= 72) grid.classList.add("lod-compact");
+        else grid.classList.add("lod-micro");
+
+        document.getElementById("zoomSlider").value = state.zoom;
+        document.getElementById("zoomReadout").textContent = `${state.zoom}px`;
+      }
+
+      function createChordCard(ch, hideMicroText) {
+        const col = getChordColors(ch.cifrado);
+        const card = document.createElement("div");
+        card.className = `chord-tile ${col.accClass} ${col.textClass}`;
+        card.style.background = col.bg;
+
+        const accChip = col.acc
+          ? `<span class="tile-acc-chip text-[9px] font-black px-1 rounded bg-black/20 ml-0.5">${col.acc}</span>`
+          : "";
+
+        const notesPills = String(ch.notas_acorde || "")
+          .split(/\s+/)
+          .filter(Boolean)
+          .map(n => `<span class="px-1 py-0.2 rounded bg-black/20 font-mono-tech text-[10px]">${n}</span>`)
+          .join("");
+
+        card.innerHTML = `
+          <div class="flex items-start justify-between gap-1 w-full">
+            <div class="min-w-0 flex items-center">
+              <span class="tile-title ${hideMicroText ? "tile-title-hide" : ""}">${ch.cifrado}</span>
+              ${accChip}
+            </div>
+            <button class="send-btn shrink-0" title="Enviar a la bandeja">►</button>
+          </div>
+          <div class="tile-grado font-mono-tech text-[11px] opacity-90 truncate">${ch.grado || ""}</div>
+          <div class="tile-family text-[10px] opacity-85 truncate">${ch.familia || ""}</div>
+          <div class="tile-notes flex flex-wrap gap-1 mt-1">${notesPills}</div>
+          <div class="tile-intervals font-mono-tech text-[10px] opacity-90 truncate mt-1">${ch.tus_intervalos || ""}</div>
+          <div class="tile-missing text-[9.5px] opacity-75 truncate">${ch.faltan_para_completar || ""}</div>
+          <div class="tile-badges flex items-center justify-between text-[9px] font-mono-tech opacity-85 mt-1 pt-1 border-t border-black/15">
+            <span>+${ch.extra_count}</span>
+            <span>#${ch.indice} · ${ch.diatonico}</span>
+          </div>
+        `;
+
+        // Clic en botón ► => añadir a la bandeja
+        const sendBtn = card.querySelector(".send-btn");
+        sendBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          addToTray(ch);
+        });
+
+        // Clic en tarjeta => reproducir audio (Shift+clic envía a bandeja)
+        card.addEventListener("click", (ev) => {
+          if (ev.shiftKey) {
+            addToTray(ch);
+            return;
+          }
+          const arpeggio = document.getElementById("playModeSelect").value === "arpeggio";
+          const midi = computeChordMidiNotes(ch);
+          AudioEngine.playMidiNotes(midi, 1.45, arpeggio);
+          inspectChord(ch);
+          card.classList.remove("playing-flash");
+          void card.offsetWidth;
+          card.classList.add("playing-flash");
+        });
+
+        card.addEventListener("mouseenter", (ev) => {
+          showTooltip(ch, ev);
+          inspectChord(ch);
+        });
+        card.addEventListener("mousemove", moveTooltip);
+        card.addEventListener("mouseleave", hideTooltip);
+
+        return card;
+      }
+
+      function renderGrid() {
+        const grid = document.getElementById("chordGrid");
+        const empty = document.getElementById("emptyState");
+        grid.innerHTML = "";
+
+        if (!state.filteredChords.length) {
+          empty.classList.remove("hidden");
+          return;
+        }
+        empty.classList.add("hidden");
+
+        const hideMicroText = state.zoom < 44;
+        const sortBy = document.getElementById("sortBy").value;
+        const useSections = state.groupBySections && sortBy !== "index";
+
+        if (!useSections) {
+          grid.style.display = "grid";
+          const frag = document.createDocumentFragment();
+          for (let i = 0; i < state.filteredChords.length; i++) {
+            frag.appendChild(createChordCard(state.filteredChords[i], hideMicroText));
+          }
+          grid.appendChild(frag);
+          return;
+        }
+
+        // Vista agrupada en secciones colapsables (todos los C juntos, todos los D juntos, etc.)
+        grid.style.display = "block";
+        const groups = new Map();
+        for (const ch of state.filteredChords) {
+          const info = parseRootAndAcc(ch.cifrado);
+          let key = info.letter;
+          if (sortBy === "familia") key = ch.familia || "General";
+          else if (sortBy === "grado") key = ch.grado || "—";
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(ch);
+        }
+
+        const outerFrag = document.createDocumentFragment();
+        groups.forEach((items, key) => {
+          const sec = document.createElement("section");
+          const isCollapsed = state.collapsedGroups.has(key);
+          sec.className = `group-section ${isCollapsed ? "collapsed" : ""}`;
+
+          const isLetter = sortBy === "root_cb" || sortBy === "root_ag";
+          const cfg = isLetter && BASE_COLORS[key] ? BASE_COLORS[key] : { h: 215, s: 55, l: 45, name: key };
+          const flatCount = isLetter ? items.filter(x => parseRootAndAcc(x.cifrado).acc === "b").length : 0;
+          const sharpCount = isLetter ? items.filter(x => parseRootAndAcc(x.cifrado).acc === "#").length : 0;
+          const subCounts = [
+            flatCount ? `${flatCount} b` : "",
+            sharpCount ? `${sharpCount} #` : ""
+          ].filter(Boolean).join(" · ");
+
+          const header = document.createElement("div");
+          header.className = "group-header";
+          header.style.borderLeft = `4px solid hsl(${cfg.h}, ${cfg.s}%, ${cfg.l}%)`;
+          header.innerHTML = `
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="group-chevron text-[#94a3b8]">▾</span>
+              <span class="px-2 py-0.5 rounded font-black text-xs" style="background:hsl(${cfg.h},${cfg.s}%,${cfg.l}%);color:${cfg.l > 58 ? "#0d1117" : "#f8fafc"}">${key}</span>
+              <span class="text-xs font-bold text-[#e2e8f0] truncate">${isLetter ? cfg.name : key}</span>
+              <span class="text-[11px] font-mono-tech text-[#94a3b8]">${items.length} ${items.length === 1 ? "acorde" : "acordes"}</span>
+              ${subCounts ? `<span class="text-[10px] font-mono-tech px-1.5 py-0.5 rounded bg-[#0f1117] border border-[#2b3140] text-[#cbd5e1]">${subCounts}</span>` : ""}
+            </div>
+            <span class="text-[10px] text-[#64748b] hidden sm:inline">${isCollapsed ? "Expandir" : "Colapsar"}</span>
+          `;
+          header.addEventListener("click", () => {
+            if (state.collapsedGroups.has(key)) state.collapsedGroups.delete(key);
+            else state.collapsedGroups.add(key);
+            sec.classList.toggle("collapsed");
+          });
+
+          const body = document.createElement("div");
+          body.className = "group-body chord-grid";
+          const innerFrag = document.createDocumentFragment();
+          for (let i = 0; i < items.length; i++) {
+            innerFrag.appendChild(createChordCard(items[i], hideMicroText));
+          }
+          body.appendChild(innerFrag);
+
+          sec.appendChild(header);
+          sec.appendChild(body);
+          outerFrag.appendChild(sec);
+        });
+
+        grid.appendChild(outerFrag);
+      }
+
+      /* =====================================================================
+         11. BANDEJA DE ACORDES (DRAG & DROP, REORDENAR, REPRODUCCIÓN)
+      ===================================================================== */
+      function addToTray(chord) {
+        const defBeats = Number(document.getElementById("defaultDurationSelect").value) || 4;
+        state.tray.push({
+          uid: state.trayNextId++,
+          chord,
+          beats: defBeats
+        });
+        renderTray(true);
+        const badge = document.getElementById("trayCountBadge");
+        badge.classList.remove("badge-bump");
+        void badge.offsetWidth;
+        badge.classList.add("badge-bump");
+      }
+
+      function moveTrayItem(index, delta) {
+        const target = index + delta;
+        if (target < 0 || target >= state.tray.length) return;
+        const tmp = state.tray[index];
+        state.tray[index] = state.tray[target];
+        state.tray[target] = tmp;
+        renderTray();
+      }
+
+      function updateTrayStats() {
+        const bpm = Math.max(40, Math.min(240, Number(document.getElementById("bpmInput").value) || 100));
+        const totalBeats = state.tray.reduce((sum, it) => sum + (Number(it.beats) || 4), 0);
+        const bars = (totalBeats / 4).toFixed(totalBeats % 4 === 0 ? 0 : 1);
+        const secs = (totalBeats * (60 / bpm)).toFixed(1);
+        document.getElementById("trayCountBadge").textContent = String(state.tray.length);
+        document.getElementById("trayStats").textContent = `${bars} compases · ${secs} s`;
+      }
+
+      function renderTray(scrollToEnd = false) {
+        const lane = document.getElementById("trayLane");
+        lane.innerHTML = "";
+        updateTrayStats();
+
+        if (!state.tray.length) {
+          lane.innerHTML = `
+            <div class="w-full flex items-center justify-center py-5 text-xs text-[#8b949e] border border-dashed border-[#30363d] rounded-lg">
+              Haz clic en <b class="mx-1 text-white">►</b> en cualquier acorde de la cuadrícula para construir tu progresión (duración por defecto: <b class="mx-1 text-[#79c0ff]">Redonda</b>)
+            </div>
+          `;
+          return;
+        }
+
+        state.tray.forEach((item, idx) => {
+          const ch = item.chord;
+          const col = getChordColors(ch.cifrado);
+          const card = document.createElement("div");
+          card.className = `tray-card ${col.textClass} ${state.playingTrayIndex === idx ? "is-playing" : ""}`;
+          card.style.background = col.bg;
+          card.draggable = true;
+          card.dataset.idx = String(idx);
+
+          card.innerHTML = `
+            <div class="flex items-center justify-between gap-1">
+              <div class="flex items-center gap-1 min-w-0">
+                <span class="px-1 rounded bg-black/30 font-mono-tech text-[10px] font-bold">${idx + 1}</span>
+                <span class="font-extrabold text-sm truncate">${ch.cifrado}</span>
+              </div>
+              <button class="btn-del px-1 text-xs font-bold opacity-80 hover:opacity-100 rounded hover:bg-black/25" title="Quitar de la bandeja">×</button>
+            </div>
+            <div class="flex items-center justify-between text-[10px] font-mono-tech opacity-90">
+              <span>${ch.grado || "—"}</span>
+              <span class="truncate max-w-[90px]">${ch.notas_acorde || ""}</span>
+            </div>
+            <div class="flex items-center justify-between gap-1 mt-0.5">
+              <select class="dur-sel text-[10px] font-semibold rounded bg-black/25 border border-white/25 px-1 py-0.5 text-inherit focus:outline-none">
+                <option value="4" class="text-black" ${item.beats === 4 ? "selected" : ""}>Redonda</option>
+                <option value="2" class="text-black" ${item.beats === 2 ? "selected" : ""}>Blanca</option>
+                <option value="1" class="text-black" ${item.beats === 1 ? "selected" : ""}>Negra</option>
+                <option value="8" class="text-black" ${item.beats === 8 ? "selected" : ""}>2 Red.</option>
+              </select>
+              <div class="flex items-center gap-0.5">
+                <button class="btn-left w-5 h-5 rounded bg-black/25 hover:bg-black/45 text-[10px] font-bold disabled:opacity-30" ${idx === 0 ? "disabled" : ""} title="Mover atrás">◄</button>
+                <button class="btn-right w-5 h-5 rounded bg-black/25 hover:bg-black/45 text-[10px] font-bold disabled:opacity-30" ${idx === state.tray.length - 1 ? "disabled" : ""} title="Mover adelante">►</button>
+                <button class="btn-dup w-5 h-5 rounded bg-black/25 hover:bg-black/45 text-[10px]" title="Duplicar">⧉</button>
+              </div>
+            </div>
+            <div class="tray-progress"></div>
+          `;
+
+          // Acciones
+          card.addEventListener("click", (ev) => {
+            if (ev.target.closest("button, select")) return;
+            const arp = document.getElementById("playModeSelect").value === "arpeggio";
+            AudioEngine.playMidiNotes(computeChordMidiNotes(ch), 1.35, arp);
+            inspectChord(ch);
+          });
+
+          card.querySelector(".dur-sel").addEventListener("change", (ev) => {
+            item.beats = Number(ev.target.value) || 4;
+            updateTrayStats();
+          });
+          card.querySelector(".btn-left").addEventListener("click", () => moveTrayItem(idx, -1));
+          card.querySelector(".btn-right").addEventListener("click", () => moveTrayItem(idx, 1));
+          card.querySelector(".btn-dup").addEventListener("click", () => {
+            state.tray.splice(idx + 1, 0, { uid: state.trayNextId++, chord: ch, beats: item.beats });
+            renderTray();
+          });
+          card.querySelector(".btn-del").addEventListener("click", () => {
+            state.tray.splice(idx, 1);
+            renderTray();
+          });
+
+          // Drag & Drop HTML5
+          card.addEventListener("dragstart", () => {
+            state.dragSrcIdx = idx;
+            card.classList.add("dragging");
+          });
+          card.addEventListener("dragend", () => {
+            card.classList.remove("dragging");
+            document.querySelectorAll(".tray-card.drag-over").forEach(el => el.classList.remove("drag-over"));
+          });
+          card.addEventListener("dragover", (ev) => {
+            ev.preventDefault();
+            card.classList.add("drag-over");
+          });
+          card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
+          card.addEventListener("drop", (ev) => {
+            ev.preventDefault();
+            card.classList.remove("drag-over");
+            const from = state.dragSrcIdx;
+            if (from === null || from === idx) return;
+            const [moved] = state.tray.splice(from, 1);
+            state.tray.splice(idx, 0, moved);
+            state.dragSrcIdx = null;
+            renderTray();
+          });
+
+          lane.appendChild(card);
+        });
+
+        if (scrollToEnd) {
+          const wrap = document.getElementById("trayLaneWrap");
+          wrap.scrollTo({ left: wrap.scrollWidth, behavior: "smooth" });
+        }
+      }
+
+      function stopTrayPlayback() {
+        state.isPlayingTray = false;
+        state.playingTrayIndex = -1;
+        state.playTimers.forEach(id => clearTimeout(id));
+        state.playTimers = [];
+        AudioEngine.stopAll();
+        document.getElementById("playTrayIcon").textContent = "▶";
+        document.getElementById("playTrayText").textContent = "Reproducir";
+        document.querySelectorAll(".tray-card").forEach(el => {
+          el.classList.remove("is-playing");
+          const bar = el.querySelector(".tray-progress");
+          if (bar) { bar.style.transition = "none"; bar.style.width = "0%"; }
+        });
+      }
+
+      async function playTrayProgression() {
+        if (!state.tray.length) {
+          showToast("Añade al menos un acorde a la bandeja con ►");
+          return;
+        }
+        if (state.isPlayingTray) {
+          stopTrayPlayback();
+          return;
+        }
+
+        await AudioEngine.ensureReady();
+        state.isPlayingTray = true;
+        document.getElementById("playTrayIcon").textContent = "❚❚";
+        document.getElementById("playTrayText").textContent = "Pausar";
+
+        const playFromIndex = (idx) => {
+          if (!state.isPlayingTray) return;
+          if (idx >= state.tray.length) {
+            if (document.getElementById("loopToggle").checked) {
+              playFromIndex(0);
+            } else {
+              stopTrayPlayback();
+            }
+            return;
+          }
+
+          state.playingTrayIndex = idx;
+          const item = state.tray[idx];
+          const bpm = Math.max(40, Math.min(240, Number(document.getElementById("bpmInput").value) || 100));
+          const durSec = (Number(item.beats) || 4) * (60 / bpm);
+          const arp = document.getElementById("playModeSelect").value === "arpeggio";
+
+          AudioEngine.playMidiNotes(computeChordMidiNotes(item.chord), durSec * 0.96, arp);
+          inspectChord(item.chord);
+
+          const cards = document.querySelectorAll(".tray-card");
+          cards.forEach((el, cIdx) => {
+            el.classList.toggle("is-playing", cIdx === idx);
+            const bar = el.querySelector(".tray-progress");
+            if (bar) {
+              bar.style.transition = "none";
+              bar.style.width = "0%";
+              if (cIdx === idx) {
+                void bar.offsetWidth;
+                bar.style.transition = `width ${durSec}s linear`;
+                bar.style.width = "100%";
+                el.scrollIntoView({ behavior: "smooth", inline: "center", block: "nearest" });
+              }
+            }
+          });
+
+          const t = setTimeout(() => playFromIndex(idx + 1), durSec * 1000);
+          state.playTimers.push(t);
+        };
+
+        playFromIndex(0);
+      }
+
+      /* =====================================================================
+         12. CARGA DE DATASETS Y EVENTOS
+      ===================================================================== */
+      function loadDataset(chords, label, suggestedZoom = null) {
+        state.allChords = chords;
+        state.datasetName = label;
+        document.getElementById("datasetLabel").textContent = `${label} (${chords.length} acordes)`;
+        document.getElementById("filterRoot").value = "all";
+        document.getElementById("filterAcc").value = "all";
+        document.getElementById("filterFamily").value = "all";
+        document.getElementById("filterExtra").value = "all";
+        document.getElementById("filterDiatonic").value = "all";
+        document.getElementById("searchInput").value = "";
+        populateDynamicFilters();
+        if (suggestedZoom !== null) updateZoomClass(suggestedZoom);
+        applyFiltersAndRender();
+      }
+
+      function handleCsvFile(file) {
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+          const parsed = parseCsvText(ev.target.result);
+          if (!parsed.length) {
+            showToast("No se encontraron acordes válidos en el CSV.");
+            return;
+          }
+          const autoZoom = parsed.length >= 400 ? 36 : parsed.length >= 80 ? 78 : 160;
+          loadDataset(parsed, `CSV: ${file.name}`, autoZoom);
+          showToast(`Cargados ${parsed.length} acordes desde ${file.name}`);
+        };
+        reader.readAsText(file, "UTF-8");
+      }
+
+      function bindEvents() {
+        // Header
+        document.getElementById("btnLoadCsv").addEventListener("click", () => {
+          document.getElementById("csvFileInput").click();
+        });
+        document.getElementById("csvFileInput").addEventListener("change", (ev) => {
+          handleCsvFile(ev.target.files[0]);
+          ev.target.value = "";
+        });
+        document.getElementById("btnRestore29").addEventListener("click", () => {
+          loadDataset([...PRELOADED_29], "CSV precargado: acordes_29_diatonico_C_major.csv", 160);
+          showToast("Restaurados los 29 acordes de C mayor");
+        });
+        document.getElementById("btnDemo120").addEventListener("click", () => {
+          loadDataset(generateDemoChords(120), "Demo 120 cromáticos (#/b)", 76);
+          showToast("Demo 120 cromáticos cargada (# claro / b oscuro)");
+        });
+        document.getElementById("btnDemo1000").addEventListener("click", () => {
+          loadDataset(generateDemoChords(1000), "Demo masiva 1000 acordes", 34);
+          showToast("Demo 1000 cargada en vista Micro");
+        });
+
+        // Drag & Drop de archivo CSV en toda la ventana
+        let dragCounter = 0;
+        const overlay = document.getElementById("dropOverlay");
+        window.addEventListener("dragenter", (ev) => {
+          if (ev.dataTransfer && ev.dataTransfer.types.includes("Files")) {
+            dragCounter++;
+            overlay.classList.add("active");
+          }
+        });
+        window.addEventListener("dragleave", () => {
+          dragCounter = Math.max(0, dragCounter - 1);
+          if (dragCounter === 0) overlay.classList.remove("active");
+        });
+        window.addEventListener("dragover", (ev) => {
+          if (ev.dataTransfer && ev.dataTransfer.types.includes("Files")) ev.preventDefault();
+        });
+        window.addEventListener("drop", (ev) => {
+          if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+            ev.preventDefault();
+            dragCounter = 0;
+            overlay.classList.remove("active");
+            handleCsvFile(ev.dataTransfer.files[0]);
+          }
+        });
+
+        // Filtros y búsqueda
+        ["searchInput", "filterRoot", "filterAcc", "filterFamily", "filterExtra", "filterDiatonic", "sortBy"].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) {
+            el.addEventListener(id === "searchInput" ? "input" : "change", applyFiltersAndRender);
+          }
+        });
+        document.getElementById("toggleSections").addEventListener("change", (ev) => {
+          state.groupBySections = Boolean(ev.target.checked);
+          renderGrid();
+        });
+        document.getElementById("btnClearSearch").addEventListener("click", () => {
+          document.getElementById("searchInput").value = "";
+          applyFiltersAndRender();
+        });
+        document.getElementById("btnResetFilters").addEventListener("click", () => {
+          document.getElementById("searchInput").value = "";
+          document.getElementById("filterRoot").value = "all";
+          document.getElementById("filterAcc").value = "all";
+          document.getElementById("filterFamily").value = "all";
+          document.getElementById("filterExtra").value = "all";
+          document.getElementById("filterDiatonic").value = "all";
+          applyFiltersAndRender();
+        });
+
+        // Audio
+        document.getElementById("timbreSelect").addEventListener("change", (ev) => AudioEngine.setTimbre(ev.target.value));
+        document.getElementById("volumeSlider").addEventListener("input", (ev) => AudioEngine.setVolume(Number(ev.target.value) / 100));
+        document.getElementById("btnStopAudio").addEventListener("click", stopTrayPlayback);
+
+        // Zoom
+        const zoomSlider = document.getElementById("zoomSlider");
+        zoomSlider.addEventListener("input", (ev) => {
+          updateZoomClass(ev.target.value);
+          renderGrid();
+        });
+        document.getElementById("btnZoomOut").addEventListener("click", () => {
+          updateZoomClass(state.zoom - 22);
+          renderGrid();
+        });
+        document.getElementById("btnZoomIn").addEventListener("click", () => {
+          updateZoomClass(state.zoom + 22);
+          renderGrid();
+        });
+        document.querySelectorAll(".zoom-preset").forEach(btn => {
+          btn.addEventListener("click", () => {
+            updateZoomClass(Number(btn.dataset.zoom));
+            renderGrid();
+          });
+        });
+
+        // Ctrl/Cmd + Rueda del ratón para zoom
+        window.addEventListener("wheel", (ev) => {
+          if (ev.ctrlKey || ev.metaKey) {
+            ev.preventDefault();
+            const delta = ev.deltaY < 0 ? 16 : -16;
+            updateZoomClass(state.zoom + delta);
+            renderGrid();
+          }
+        }, { passive: false });
+
+        // Bandeja
+        document.getElementById("btnPlayTray").addEventListener("click", playTrayProgression);
+        document.getElementById("btnStopTray").addEventListener("click", stopTrayPlayback);
+        document.getElementById("bpmInput").addEventListener("input", updateTrayStats);
+        document.getElementById("btnClearTray").addEventListener("click", () => {
+          stopTrayPlayback();
+          state.tray = [];
+          renderTray();
+          showToast("Bandeja vaciada");
+        });
+        document.getElementById("btnCopyProg").addEventListener("click", () => {
+          if (!state.tray.length) return showToast("La bandeja está vacía");
+          copyToClipboard(state.tray.map(i => i.chord.cifrado).join(" | "));
+        });
+        document.getElementById("btnExportMidi").addEventListener("click", exportTrayToMidi);
+
+        // Colapsar piano roll y bandeja
+        document.getElementById("btnTogglePiano").addEventListener("click", () => {
+          state.pianoCollapsed = !state.pianoCollapsed;
+          document.getElementById("pianoKeysWrap").classList.toggle("hidden", state.pianoCollapsed);
+          document.getElementById("btnTogglePiano").textContent = state.pianoCollapsed ? "▸" : "▾";
+        });
+        document.getElementById("btnToggleTray").addEventListener("click", () => {
+          state.trayCollapsed = !state.trayCollapsed;
+          document.getElementById("trayLaneWrap").classList.toggle("hidden", state.trayCollapsed);
+          document.getElementById("trayChevron").textContent = state.trayCollapsed ? "▸" : "▾";
+        });
+
+        // Atajos de teclado
+        window.addEventListener("keydown", (ev) => {
+          const tag = (ev.target.tagName || "").toLowerCase();
+          if (tag === "input" || tag === "textarea" || tag === "select") return;
+          if (ev.code === "Space") {
+            ev.preventDefault();
+            playTrayProgression();
+          } else if (ev.key === "Escape") {
+            stopTrayPlayback();
+          } else if (ev.key === "+" || ev.key === "=") {
+            updateZoomClass(state.zoom + 18);
+            renderGrid();
+          } else if (ev.key === "-") {
+            updateZoomClass(state.zoom - 18);
+            renderGrid();
+          }
+        });
+      }
+
+      /* =====================================================================
+         13. INICIALIZACIÓN
+      ===================================================================== */
+      function init() {
+        buildPianoKeys();
+        bindEvents();
+        loadDataset([...PRELOADED_29], "CSV precargado: acordes_29_diatonico_C_major.csv", 162);
+        renderTray();
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
