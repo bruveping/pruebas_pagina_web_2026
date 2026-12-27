@@ -72,6 +72,11 @@ https://bruveping.github.io/pruebas_pagina_web_2026/explorador_de_acordes_por_in
 navegador_de_acordes_constructor_midi [navegador_de_acordes_constructor_midi](https://bruveping.github.io/pruebas_pagina_web_2026/navegador_de_acordes_constructor_midi/) <br>
 https://bruveping.github.io/pruebas_pagina_web_2026/navegador_de_acordes_constructor_midi/ 
 
+## teclado_virtual_2026_12
+teclado_virtual_2026_12 [teclado_virtual_2026_12](https://bruveping.github.io/pruebas_pagina_web_2026/teclado_virtual_2026_12/) <br>
+https://bruveping.github.io/pruebas_pagina_web_2026/teclado_virtual_2026_12/ 
+
+
 
 
 
