@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Piano virtual</title>
+<style>
+:root{color-scheme:light;--bg:#e9e7e4;--tx:#1b1a1f;--field:#fff;--felt:#9e2233;--brass:#8a6a22}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#17161b;--tx:#ece9e2;--field:#26242c;--brass:#d5ae5c}}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+body{display:flex;flex-direction:column;justify-content:center;background:var(--bg);color:var(--tx);
+ font:14px system-ui,sans-serif;touch-action:manipulation;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;
+ padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+header{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;padding:10px 12px}
+label{display:flex;align-items:center;gap:6px}
+select,button{font:inherit;color:var(--tx);background:var(--field);border:1px solid #8886;border-radius:6px;min-height:36px;padding:0 8px}
+button{min-width:40px}
+input[type=range]{accent-color:var(--brass);width:120px;height:32px}
+output{min-width:4ch;font-variant-numeric:tabular-nums}
+:focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+#pan{width:calc(100% - 24px);margin:0 12px 6px}
+#felt{height:7px;background:var(--felt);flex:none}
+#view{flex:1;max-height:440px;min-height:120px;overflow:hidden;background:#111}
+#kb{position:relative;display:flex;height:100%;width:100%;touch-action:none}
+.k{border:0;min-width:0;min-height:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.w{flex:1;display:flex;align-items:flex-end;justify-content:center;background:linear-gradient(#e8e4da,#fffdf7 14%);
+ color:#666;font-size:10px;padding-bottom:6px;border-right:1px solid #555;border-radius:0 0 5px 5px;overflow:hidden}
+.b{position:absolute;top:0;height:62%;z-index:1;background:linear-gradient(#08080a 70%,#34323a);border-radius:0 0 4px 4px;box-shadow:0 3px 4px #0008}
+.k.root{box-shadow:inset 0 -4px var(--brass)}
+.w.on{background:#e6c77f}
+.b.on{background:#a98532}
+</style>
+</head>
+<body>
+<header>
+ <label>Inicio <select id="note" aria-label="Nota inicial"></select><select id="oct" aria-label="Octava inicial"></select></label>
+ <label>Rango <select id="range">
+  <option value="1">1 octava</option><option value="2">2 octavas</option><option value="3" selected>3 octavas</option>
+  <option value="4">4 octavas</option><option value="5">5 octavas</option><option value="6">6 octavas</option>
+  <option value="88">88 teclas</option></select></label>
+ <span><button id="down" aria-label="Bajar una octava">−8va</button> <button id="up" aria-label="Subir una octava">+8va</button></span>
+ <label>Volumen <input id="vol" type="range" min="0" max="100" value="75"><output id="volOut"></output></label>
+ <label>Release <input id="rel" type="range" min="0.05" max="3" step="0.05" value="0.4"><output id="relOut"></output></label>
+</header>
+<input id="pan" type="range" min="0" max="1000" value="0" aria-label="Desplazar teclado" hidden>
+<div id="felt"></div>
+<div id="view"><div id="kb"></div></div>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+const LOW=21,HIGH=108;
+const isBlack=m=>NAMES[m%12].length>1;
+const nameOf=m=>NAMES[m%12]+(Math.floor(m/12)-1);
+
+/* ---------- Audio ---------- */
+let ctx,master,noise;
+function initAudio(){
+ if(!ctx){
+  const AC=window.AudioContext||window.webkitAudioContext;
+  ctx=new AC({latencyHint:'interactive'});
+  if(navigator.audioSession)navigator.audioSession.type='playback';
+  const comp=ctx.createDynamicsCompressor();
+  comp.threshold.value=-14;comp.ratio.value=4;
+  master=ctx.createGain();
+  master.connect(comp).connect(ctx.destination);
+  setVolume();
+  noise=ctx.createBuffer(1,ctx.sampleRate*.04,ctx.sampleRate);
+  const d=noise.getChannelData(0);
+  for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length)**3;
+ }
+ if(ctx.state!=='running')ctx.resume();
+}
+function setVolume(){
+ const v=$('vol').value/100;
+ $('volOut').textContent=$('vol').value+'%';
+ if(master)master.gain.setTargetAtTime(v*v,ctx.currentTime,.02);
+}
+/* Síntesis aditiva: parciales levemente inarmónicos, cada uno con su propia caída */
+function startVoice(midi,vel){
+ initAudio();
+ const t=ctx.currentTime,f=440*2**((midi-69)/12);
+ const out=ctx.createGain();out.connect(master);
+ const sustain=Math.min(9,Math.max(.7,4*2**((60-midi)/22)));
+ const B=.0001*2**((midi-48)/18);
+ const count=midi<48?12:midi<72?8:5;
+ const oscs=[];
+ function partial(freq,amp,tau){
+  if(freq>ctx.sampleRate*.45)return;
+  const o=ctx.createOscillator(),g=ctx.createGain();
+  o.frequency.value=freq;
+  g.gain.setValueAtTime(0,t);
+  g.gain.linearRampToValueAtTime(amp,t+.004);
+  g.gain.setTargetAtTime(amp*.45,t+.004,.09);
+  g.gain.setTargetAtTime(0,t+.25,tau);
+  o.connect(g).connect(out);
+  o.start(t);o.stop(t+sustain*5);
+  oscs.push(o);
+ }
+ for(let n=1;n<=count;n++){
+  const amp=.23*vel/n**(2.1-vel*.8)*(n%7?1:.4);
+  partial(f*n*Math.sqrt(1+B*n*n),amp,sustain/(1+(n-1)*.45));
+ }
+ partial(f*1.0015,.09*vel,sustain*1.3); // segunda cuerda desafinada
+ const h=ctx.createBufferSource(),lp=ctx.createBiquadFilter(),hg=ctx.createGain();
+ h.buffer=noise;lp.type='lowpass';lp.frequency.value=Math.min(6000,f*6);
+ hg.gain.value=.25*vel;
+ h.connect(lp).connect(hg).connect(out);h.start(t);
+ return {out,oscs};
+}
+function stopVoice(v){
+ const t=ctx.currentTime,r=+$('rel').value;
+ v.out.gain.setValueAtTime(1,t);
+ v.out.gain.setTargetAtTime(0,t,r/5);
+ v.oscs.forEach(o=>o.stop(t+r*1.4));
+}
+
+/* ---------- Notas activas ---------- */
+const sources=new Map();   // dedo o tecla física -> nota
+const voices=new Map();    // nota -> voz
+let keys=new Map();        // nota -> elemento
+function press(id,midi,vel){
+ release(id);
+ if(midi==null)return;
+ sources.set(id,midi);
+ if(voices.has(midi))stopVoice(voices.get(midi));
+ voices.set(midi,startVoice(midi,vel));
+ keys.get(midi)?.classList.add('on');
+}
+function release(id){
+ const midi=sources.get(id);
+ if(midi===undefined)return;
+ sources.delete(id);
+ if([...sources.values()].includes(midi))return;
+ stopVoice(voices.get(midi));voices.delete(midi);
+ keys.get(midi)?.classList.remove('on');
+}
+const releaseAll=()=>[...sources.keys()].forEach(release);
+
+/* ---------- Teclado ---------- */
+let first=48;
+function build(){
+ releaseAll();
+ const full=$('range').value==='88';
+ const root=(+$('oct').value+1)*12+ +$('note').value;
+ let start=LOW,end=HIGH;
+ if(!full){
+  const span=$('range').value*12;
+  start=Math.min(Math.max(root,LOW),HIGH-span);
+  end=start+span;
+  setStart(start);
+ }
+ first=full?Math.min(Math.max(root,LOW),HIGH):start;
+ let a=start,z=end;
+ if(isBlack(a))a--;
+ if(isBlack(z))z++;
+ let whites=0;
+ for(let m=a;m<=z;m++)if(!isBlack(m))whites++;
+ const kb=$('kb'),ww=100/whites,bw=ww*.64;
+ kb.textContent='';keys=new Map();
+ let i=0;
+ for(let m=a;m<=z;m++){
+  const k=document.createElement('button');
+  k.className='k '+(isBlack(m)?'b':'w')+(m===first?' root':'');
+  k.dataset.m=m;k.tabIndex=-1;
+  k.setAttribute('aria-label',nameOf(m));
+  if(isBlack(m)){
+   const shift={1:-.12,3:.12,6:-.14,8:0,10:.14}[m%12];
+   k.style.width=bw+'%';
+   k.style.left=(i*ww-bw/2+shift*bw)+'%';
+  }else{
+   if(m%12===0||m===first)k.textContent=nameOf(m);
+   i++;
+  }
+  kb.appendChild(k);keys.set(m,k);
+ }
+ // Si las teclas quedan muy angostas, se ensancha y aparece la barra de desplazamiento
+ const vw=$('view').clientWidth,need=full?whites*24:0;
+ kb.style.width=need>vw?need+'px':'100%';
+ $('pan').hidden=need<=vw;
+ kb.style.transform='';
+ if(need>vw){
+  const x=Math.max(0,keys.get(first).offsetLeft-4);
+  $('pan').value=Math.min(1000,x/(need-vw)*1000);
+  pan();
+ }
+}
+function pan(){
+ const max=$('kb').offsetWidth-$('view').clientWidth;
+ $('kb').style.transform=`translateX(${-max*$('pan').value/1000}px)`;
+}
+function setStart(m){$('note').value=m%12;$('oct').value=Math.floor(m/12)-1}
+
+/* ---------- Entrada táctil y mouse (multitouch) ---------- */
+function hit(e){
+ const el=document.elementFromPoint(e.clientX,e.clientY)?.closest('.k');
+ if(!el)return null;
+ const r=el.getBoundingClientRect();
+ // Tocar más abajo en la tecla suena más fuerte
+ return {m:+el.dataset.m,v:.5+.5*Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))};
+}
+const pointers=new Set();
+$('kb').addEventListener('pointerdown',e=>{
+ e.preventDefault();
+ pointers.add(e.pointerId);
+ const h=hit(e);
+ if(h)press(e.pointerId,h.m,h.v);
+});
+addEventListener('pointermove',e=>{
+ if(!pointers.has(e.pointerId))return;
+ const h=hit(e);
+ if(!h)release(e.pointerId);
+ else if(sources.get(e.pointerId)!==h.m)press(e.pointerId,h.m,h.v);
+});
+const lift=e=>{pointers.delete(e.pointerId);release(e.pointerId)};
+addEventListener('pointerup',lift);
+addEventListener('pointercancel',lift);
+addEventListener('touchend',()=>ctx&&ctx.state!=='running'&&ctx.resume());
+document.addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('blur',releaseAll);
+document.addEventListener('visibilitychange',releaseAll);
+
+/* ---------- Teclado de computadora ---------- */
+const PC=['KeyA','KeyW','KeyS','KeyE','KeyD','KeyF','KeyT','KeyG','KeyY','KeyH','KeyU','KeyJ','KeyK','KeyO','KeyL','KeyP','Semicolon'];
+addEventListener('keydown',e=>{
+ if(e.repeat||e.ctrlKey||e.metaKey||e.altKey)return;
+ if(e.code==='KeyZ')return shift(-12);
+ if(e.code==='KeyX')return shift(12);
+ const i=PC.indexOf(e.code);
+ if(i<0||first+i>HIGH)return;
+ e.preventDefault();
+ press(e.code,first+i,.8);
+});
+addEventListener('keyup',e=>release(e.code));
+
+/* ---------- Controles ---------- */
+function shift(d){
+ const m=(+$('oct').value+1)*12+ +$('note').value+d;
+ if(m<LOW||m>HIGH)return;
+ setStart(m);build();
+}
+NAMES.forEach((n,i)=>$('note').add(new Option(n,i)));
+for(let o=0;o<=7;o++)$('oct').add(new Option(o,o));
+setStart(48);
+['note','oct','range'].forEach(id=>$(id).addEventListener('change',build));
+$('down').onclick=()=>shift(-12);
+$('up').onclick=()=>shift(12);
+$('pan').oninput=pan;
+$('vol').oninput=setVolume;
+$('rel').oninput=()=>$('relOut').textContent=(+$('rel').value).toFixed(2)+' s';
+$('vol').oninput();$('rel').oninput();
+addEventListener('resize',build);
+build();
+</script>
+</body>
+</html>
