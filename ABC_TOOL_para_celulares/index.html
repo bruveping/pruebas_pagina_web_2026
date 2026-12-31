@@ -180,7 +180,7 @@ function play(){
  if(state=='stop'){
   song=events();if(!song.total){$('#warn').textContent='No hay notas para reproducir.';return}
   // tiempos gráficos calculados a 120 negras/min (1 redonda = 2000 ms)
-  const marks=tune.setTimings(30/tune.getBeatLength())||[];
+  const marks=tune.setTiming(30/tune.getBeatLength())||[];
   song.marks=marks.filter(e=>e.type=='event').map(e=>({at:e.milliseconds/2000,els:(e.elements||[]).flat()}));
   anchorP=0;
  }
