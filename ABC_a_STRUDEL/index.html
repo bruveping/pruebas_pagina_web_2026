@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ABC ⇄ Strudel</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f8;--paper:#fff;--ink:#1d2547;--mark:#8a2e62;--line:#c5cbdb}
+@media(prefers-color-scheme:dark){:root{--bg:#141829;--paper:#1c2138;--ink:#e6e9f5;--mark:#e58bbd;--line:#3a4263}}
+body{margin:0;padding:1.5rem;background:var(--bg);color:var(--ink);font:16px/1.5 Georgia,serif}
+main{max-width:70rem;margin:auto}
+h1{font-weight:400;border-right:6px double var(--mark);display:inline-block;padding-right:.6rem}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(20rem,1fr));gap:1rem}
+textarea{box-sizing:border-box;width:100%;height:24rem;padding:.8rem;background:var(--paper);color:var(--ink);border:1px solid var(--line);font:14px/1.5 ui-monospace,Consolas,monospace}
+button{font:inherit;padding:.4rem 1rem;margin:.5rem .5rem 0 0;background:var(--paper);color:var(--ink);border:1px solid var(--mark);cursor:pointer}
+#msg{color:var(--mark);min-height:1.5em}
+body{min-height:100vh;box-sizing:border-box}
+body.drag{outline:3px dashed var(--mark);outline-offset:-10px}
+</style></head><body><main>
+<h1>ABC ⇄ Strudel</h1>
+<p><button id="open">Abrir archivo .abc o .js</button> o arrastralo a cualquier parte de la página.</p>
+<input id="file" type="file" accept=".abc,.js,.mjs,.txt" hidden>
+<div class="cols">
+<section><label for="abc">ABC (cada bloque termina en ||)</label>
+<textarea id="abc" spellcheck="false">c2 e g c'4 | b2 a2 g4 ||
+
+"Am" [C, E G B d]4 [G, B D F a]4 ||
+
+C,2 z2 G,,2 (3C,D,E, ||</textarea>
+<button id="go">Convertir a Strudel</button><button id="vars">Ver arrays de eventos</button><button id="copyAbc">Copiar ABC</button></section>
+<section><label for="out">Strudel</label>
+<textarea id="out" spellcheck="false"></textarea>
+<button id="back">Convertir a ABC</button><button id="copy">Copiar Strudel</button></section>
+</div><p id="msg" role="status"></p></main>
+<script>
+// Transpilador ABC <-> Strudel. K:C literal, proporciones exactas, sin dependencias.
+const NAMES = ['melodia_01','melodia_02','melodia_03','melodia_04','acordes','bajos'];
+const ACC = { '^':'#', '^^':'##', '_':'b', '__':'bb', '=':'', '':'' };
+const ABC_ACC = { '#':'^', '##':'^^', b:'_', bb:'__', '':'' };
+const SEMI = { c:0, d:2, e:4, f:5, g:7, a:9, b:11 };
+
+/* ---------- fracciones [num, den] ---------- */
+const gcd = (a,b) => b ? gcd(b, a % b) : Math.abs(a);
+const F = (n,d=1) => { const g = gcd(n,d) || 1; return [n/g, d/g]; };
+const add = (a,b) => F(a[0]*b[1] + b[0]*a[1], a[1]*b[1]);
+const mul = (a,b) => F(a[0]*b[0], a[1]*b[1]);
+const val = a => a[0] / a[1];
+function approx(x) {
+  for (let d = 1; d <= 10000; d++)
+    if (Math.abs(x*d - Math.round(x*d)) < 1e-7) return F(Math.round(x*d), d);
+  throw new Error(`Duración no representable: ${x}`);
+}
+function parseLen(num, slashes) {
+  let n = num ? +num : 1, d = 1;
+  for (const m of slashes.matchAll(/\/(\d*)/g)) d *= m[1] ? +m[1] : 2;
+  if (!n || !d) throw new Error('Duración cero o inválida');
+  return F(n,d);
+}
+const lenToAbc = ([n,d]) => d === 1 ? (n === 1 ? '' : `${n}`) : `${n === 1 ? '' : n}/${d}`;
+
+/* ---------- alturas ---------- */
+function abcToPitch(acc, letter, marks, anchor = 3) {
+  let oct = anchor + (letter === letter.toLowerCase() ? 1 : 0);
+  for (const m of marks) oct += m === "'" ? 1 : -1;
+  return letter.toLowerCase() + ACC[acc] + oct;
+}
+function splitPitch(p) {
+  const m = /^([a-g])(##|bb|#|b)?(-?\d+)$/.exec(p);
+  if (!m) throw new Error(`Altura inválida: ${p}`);
+  return { letter: m[1], acc: m[2] || '', oct: +m[3] };
+}
+function pitchToAbc(p, anchor = 3) {
+  const { letter, acc, oct } = splitPitch(p);
+  const up = oct - anchor;
+  return ABC_ACC[acc] + (up >= 1 ? letter + "'".repeat(up - 1)
+                                 : letter.toUpperCase() + ','.repeat(-up));
+}
+const midi = p => {
+  const { letter, acc, oct } = splitPitch(p);
+  return 12*(oct+1) + SEMI[letter] + ({ '#':1, '##':2, b:-1, bb:-2 }[acc] || 0);
+};
+
+/* ---------- ABC -> eventos ---------- */
+const NOTE = /(\^\^|\^|__|_|=)?([A-Ga-g])([,']*)(\d*)((?:\/\d*)*)/y;
+const REST = /[zx](\d*)((?:\/\d*)*)/y;
+const at = (re, s, i) => { re.lastIndex = i; return re.exec(s); };
+
+function parseChord(body, anchor) {
+  const pitches = []; let first = null, i = 0;
+  while (i < body.length) {
+    const skip = at(/[\s,\-.]+/y, body, i);
+    if (skip) { i += skip[0].length; continue; }
+    const m = at(NOTE, body, i);
+    if (!m) throw new Error(`No entiendo "${body.slice(i)}" dentro del acorde [${body}]`);
+    pitches.push(abcToPitch(m[1] || '', m[2], m[3], anchor));
+    first ??= parseLen(m[4], m[5]);
+    i += m[0].length;
+  }
+  if (!pitches.length) throw new Error('Acorde vacío');
+  return { pitches, len: first };
+}
+
+function parseBlock(src, anchor) {
+  const ev = [];
+  let i = 0, bar = false, tie = false, broken = null, tuplet = null;
+  const push = (e, len) => {
+    if (tuplet) { len = mul(len, tuplet.f); if (!--tuplet.left) tuplet = null; }
+    if (broken) { len = mul(len, broken); broken = null; }
+    const prev = ev[ev.length-1];
+    if (tie) {
+      if (String(prev.pitch ?? prev.pitches) !== String(e.pitch ?? e.pitches))
+        throw new Error(`Ligadura entre alturas distintas antes de "${e.abcRaw}"`);
+      prev.len = add(prev.len, len); tie = false;
+    } else { ev.push({ ...e, len, ...(bar && ev.length ? { bar: true } : {}) }); }
+    bar = false;
+  };
+  while (i < src.length) {
+    let m;
+    if ((m = at(/\s+|![^!]*!|\+[^+]*\+|\{[^}]*\}|[.~HLMOPSTuvy)]+/y, src, i))) {}
+    else if (at(/:|\[\d|\|\d/y, src, i)) throw new Error('Repeticiones y casillas no soportadas: escribilas desplegadas');
+    else if ((m = at(/\[\||\|\]|\|/y, src, i))) bar = true;
+    else if ((m = at(/\((\d)(?::(\d*))?(?::(\d*))?/y, src, i))) {
+      const p = +m[1], q = +m[2] || ({2:3,3:2,4:3,6:2,8:3}[p] ?? 2);
+      tuplet = { f: F(q,p), left: +m[3] || p };
+    }
+    else if ((m = at(/\(/y, src, i))) {}
+    else if ((m = at(/-/y, src, i))) { if (!ev.length) throw new Error('Ligadura sin nota previa'); tie = true; }
+    else if ((m = at(/>+|<+/y, src, i))) {
+      if (!ev.length) throw new Error('Ritmo con puntillo sin nota previa');
+      const short = F(1, 2 ** m[0].length), long = F(2*short[1]-1, short[1]);
+      const prev = ev[ev.length-1];
+      prev.len = mul(prev.len, m[0][0] === '>' ? long : short);
+      broken = m[0][0] === '>' ? short : long;
+    }
+    else if ((m = at(/\[([^\]]*)\](\d*)((?:\/\d*)*)/y, src, i))) {
+      const c = parseChord(m[1], anchor);
+      push({ kind:'chord', pitches:c.pitches, abcRaw:m[0] }, mul(c.len, parseLen(m[2], m[3])));
+    }
+    else if ((m = at(REST, src, i))) push({ kind:'rest', pitch:null, abcRaw:m[0] }, parseLen(m[1], m[2]));
+    else if ((m = at(NOTE, src, i)))
+      push({ kind:'note', pitch:abcToPitch(m[1] || '', m[2], m[3], anchor), abcRaw:m[0] }, parseLen(m[4], m[5]));
+    else throw new Error(`Símbolo no reconocido: "${src.slice(i, i+12)}"`);
+    i += m[0].length;
+  }
+  if (tie || broken || tuplet) throw new Error('Bloque incompleto (ligadura, puntillo o tresillo sin cerrar)');
+  return ev;
+}
+
+/* Calcula ratio y barPos. El último ratio absorbe el error de coma flotante. */
+function normalize(id, raw) {
+  const total = raw.reduce((s,e) => add(s, e.len), F(0));
+  let pos = F(0), sum = 0;
+  const events = raw.map((e, k) => {
+    const { len, ...rest } = e;
+    const ratio = k === raw.length-1 ? 1 - sum : val(len) / val(total);
+    const barPos = val(pos) / val(total);
+    sum += ratio; pos = add(pos, len);
+    return { ...rest, ratio, barPos };
+  });
+  return { id, totalUnits: val(total), events };
+}
+
+function autoId(events, used) {
+  if (events.some(e => e.kind === 'chord')) return 'acordes';
+  const h = events.filter(e => e.kind === 'note').map(e => midi(e.pitch));
+  if (h.length && h.reduce((a,b) => a+b, 0) / h.length < 48) return 'bajos';
+  return NAMES.slice(0,4).find(n => !used.has(n));
+}
+
+function parseAbc(text, { anchor = 3 } = {}) {
+  const clean = text
+    .replace(/"[^"\n]*"/g, '')                 // cifrados
+    .replace(/%.*$/gm, '')                     // comentarios y %%
+    .replace(/^[ \t]*[A-Za-z]:(?!\|).*$/gm, '') // cabeceras
+    .replace(/\[[A-Za-z]:[^\]|]*\]/g, '')      // campos en línea
+    .replace(/\\[ \t]*$/gm, '');
+  const parts = clean.split(/\|\|+/);
+  if (parts.pop().trim()) throw new Error('El último bloque no termina en ||');
+  const used = new Set();
+  return parts.filter(p => p.trim()).map((part, n) => {
+    const label = /^\s*@(\w+)/.exec(part);
+    try {
+      const raw = parseBlock(label ? part.slice(label[0].length) : part, anchor);
+      if (!raw.length) throw new Error('No tiene notas ni silencios');
+      const id = label ? label[1] : autoId(raw, used);
+      if (!NAMES.includes(id)) throw new Error(id ? `Nombre desconocido @${id}` : 'Hay más de 4 melodías');
+      if (used.has(id)) throw new Error(`Ya existe un bloque "${id}"`);
+      used.add(id);
+      return normalize(id, raw);
+    } catch (err) { throw new Error(`Bloque ${n+1}: ${err.message}`); }
+  });
+}
+
+/* ---------- eventos -> Strudel ---------- */
+const units = (b, e) => approx(e.ratio * b.totalUnits);
+
+function toStrudel(blocks) {
+  return blocks.map(b => {
+    const lens = b.events.map(e => units(b, e));
+    const scale = lens.reduce((l, [,d]) => l / gcd(l,d) * d, 1); // pesos enteros
+    const body = b.events.map((e, k) => {
+      const w = lens[k][0] * (scale / lens[k][1]);
+      const t = e.kind === 'rest' ? '~' : e.kind === 'chord' ? `[${e.pitches.join(',')}]` : e.pitch;
+      return (e.bar ? '\n  ' : k ? ' ' : '') + t + (w === 1 ? '' : `@${w}`);
+    }).join('');
+    return `const ${b.id} = note(\`\n  ${body}\n\`); // abc:scale=${scale}`;
+  }).join('\n\n');
+}
+
+const toVariables = blocks => blocks.map(b =>
+  `const ${b.id} = [\n${b.events.map(e => '  ' + JSON.stringify(e)).join(',\n')}\n]; // totalUnits=${b.totalUnits}`
+).join('\n\n');
+
+/* ---------- Strudel -> eventos ---------- */
+function parsePitch(s) {
+  const m = /^([a-g])([#bsf]*)(-?\d+)?$/i.exec(s.trim());
+  if (!m) throw new Error(`Nota Strudel inválida: ${s}`);
+  const p = m[1].toLowerCase() + m[2].replace(/s/g,'#').replace(/f/g,'b') + (m[3] ?? 3);
+  splitPitch(p);
+  return p;
+}
+
+function parseStrudel(code, { anchor = 3 } = {}) {
+  const decl = /const\s+(melodia_0[1-4]|acordes|bajos)\s*=\s*note\(\s*([`"])([\s\S]*?)\2\s*\)[ \t]*;?[ \t]*(?:\/\/[ \t]*abc:scale=(\d+))?/g;
+  const blocks = [...code.matchAll(decl)].map(([, id, , body, scale = 1]) => {
+    const tok = /(\s*)(\[[^\]]*\]|~|-|[a-g][#bsf]*(?:-?\d+)?)((?:[@!]\d+(?:\.\d+)?)*)(?=\s|$)/iy;
+    const raw = []; const src = body.trim(); let i = 0;
+    while (i < src.length) {
+      const m = at(tok, src, i);
+      if (!m) throw new Error(`${id}: mini-notación no soportada cerca de "${src.slice(i, i+15).trim()}"`);
+      const [all, space, t, mods] = m;
+      const len = mul(approx(+(/@([\d.]+)/.exec(mods)?.[1] ?? 1)), F(1, +scale));
+      let e;
+      if (t === '~' || t === '-') e = { kind:'rest', pitch:null };
+      else if (t[0] === '[') e = { kind:'chord', pitches: t.slice(1,-1).split(',').map(parsePitch) };
+      else e = { kind:'note', pitch: parsePitch(t) };
+      e.abcRaw = eventToAbc(e, len, anchor);
+      const reps = +(/!(\d+)/.exec(mods)?.[1] ?? 1);
+      for (let r = 0; r < reps; r++)
+        raw.push({ ...e, len, ...(r === 0 && space.includes('\n') && raw.length ? { bar:true } : {}) });
+      i += all.length;
+    }
+    if (!raw.length) throw new Error(`${id}: bloque vacío`);
+    return normalize(id, raw);
+  });
+  if (!blocks.length) throw new Error('No encontré variables del tipo: const melodia_01 = note(`...`)');
+  return blocks;
+}
+
+/* ---------- eventos -> ABC ---------- */
+function eventToAbc(e, len, anchor) {
+  const t = e.kind === 'rest' ? 'z'
+    : e.kind === 'chord' ? `[${e.pitches.map(p => pitchToAbc(p, anchor)).join(' ')}]`
+    : pitchToAbc(e.pitch, anchor);
+  return t + lenToAbc(len);
+}
+
+function toAbc(blocks, { anchor = 3 } = {}) {
+  const used = new Set();
+  return blocks.map(b => {
+    const body = b.events.map(e => (e.bar ? '|\n' : '') + eventToAbc(e, units(b, e), anchor))
+      .join(' ').replace(/ \|\n/g, ' |\n');
+    const label = autoId(b.events, used) === b.id ? '' : `@${b.id} `; // solo si hace falta
+    used.add(b.id);
+    return `${label}${body} ||`;
+  }).join('\n\n');
+}
+
+const $ = id => document.getElementById(id);
+const run = fn => () => { try { $('msg').textContent = fn() || ''; } catch (e) { $('msg').textContent = e.message; } };
+$('go').onclick = run(() => { const b = parseAbc($('abc').value); $('out').value = toStrudel(b); return 'Bloques: ' + b.map(x => x.id).join(', '); });
+$('vars').onclick = run(() => { $('out').value = toVariables(parseAbc($('abc').value)); });
+$('back').onclick = run(() => { $('abc').value = toAbc(parseStrudel($('out').value)); return 'ABC reconstruido'; });
+const copy = id => async () => {
+  const el = $(id);
+  try { await navigator.clipboard.writeText(el.value); }
+  catch { el.select(); if (!document.execCommand('copy')) { $('msg').textContent = 'No se pudo copiar: usá Ctrl+C'; return; } }
+  $('msg').textContent = 'Copiado';
+};
+$('copy').onclick = copy('out');
+$('copyAbc').onclick = copy('abc');
+
+async function load(f) {
+  if (!f) return;
+  try {
+    const text = await f.text();
+    const isJs = /\.m?js$/i.test(f.name) || (!/\.abc$/i.test(f.name) && /note\s*\(/.test(text));
+    $(isJs ? 'out' : 'abc').value = text;
+    $(isJs ? 'abc' : 'out').value = '';
+    $(isJs ? 'back' : 'go').click();
+    $('msg').textContent = f.name + ': ' + $('msg').textContent;
+  } catch { $('msg').textContent = 'No se pudo leer ' + f.name; }
+}
+$('open').onclick = () => $('file').click();
+$('file').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
+
+const hasFiles = e => e.dataTransfer.types.includes('Files');
+addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); document.body.classList.add('drag'); } });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+addEventListener('drop', e => {
+  document.body.classList.remove('drag');
+  if (hasFiles(e)) { e.preventDefault(); load(e.dataTransfer.files[0]); }
+});
+</script></body></html>
